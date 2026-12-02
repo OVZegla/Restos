@@ -7,6 +7,7 @@ const $ = (id) => document.getElementById(id);
 const euros = (c) => (c < 0 ? "-" : "") + Math.floor(Math.abs(c) / 100) + "," + String(Math.abs(c) % 100).padStart(2, "0") + " €";
 
 let pc = null, dc = null, flux = null, audioEl = null, appelId = null, sondage = null, analyse = null;
+let etatGeneral = null;
 let dernierDc = 0, dernierEtat = null, carteArticles = [], verifLignes = [], verifResultat = null;
 
 const STATUTS = {
@@ -54,9 +55,20 @@ async function api(chemin, options = {}) {
   return j;
 }
 
+// ---------------------------------------------------------------- choix de la voix (mémorisé dans ce navigateur)
+function remplirVoix(e) {
+  const s = $("voix");
+  if (!e.voix_disponibles || s.options.length) return;
+  const memo = localStorage.getItem("symps-voix");
+  for (const v of e.voix_disponibles) s.append(el("option", { value: v }, v + (v === e.voix ? " (par défaut)" : "")));
+  s.value = e.voix_disponibles.includes(memo) ? memo : e.voix;
+}
+
 // ---------------------------------------------------------------- état général et carte
 async function chargerEtat() {
   const e = await api("/api/etat");
+  etatGeneral = e;
+  remplirVoix(e);
   const c = e.carte || {};
   const b = $("carte-bandeau");
   if (!c.ok && c.erreur && !c.type) {
@@ -155,11 +167,13 @@ async function demarrer() {
     return erreur("Ce navigateur ne donne pas accès au micro.", "Ouvrez la page avec Chrome, Edge ou Firefox à l'adresse http://localhost:8080 (pas via une adresse IP du réseau).");
   }
   $("btn-micro").disabled = true;
+  $("voix").disabled = true;
   statut("connexion", "Autorisation du micro…");
   try {
     flux = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
   } catch (e) {
     $("btn-micro").disabled = false;
+    $("voix").disabled = false;
     if (e.name === "NotAllowedError") return erreur("Micro refusé.", "Cliquez sur l'icône du cadenas ou du micro dans la barre d'adresse, autorisez le micro pour localhost, puis « Réessayer ».");
     if (e.name === "NotFoundError") return erreur("Aucun micro détecté.", "Branchez un micro ou un casque, puis « Réessayer ».");
     if (e.name === "NotReadableError") return erreur("Le micro est utilisé par une autre application.", "Fermez Teams, Zoom ou l'enregistreur en cours, puis « Réessayer ».");
@@ -175,7 +189,11 @@ async function demarrer() {
     dc = pc.createDataChannel("oai-events");
     dc.addEventListener("message", (m) => { try { evenement(JSON.parse(m.data)); } catch (_) { } });
     // Seul événement envoyé par le navigateur : « parle en premier » une fois l'audio connecté.
-    dc.addEventListener("open", () => dc.send(JSON.stringify({ type: "response.create" })), { once: true });
+    // La consigne de salutation vient du serveur (une seule fois, au début de l'appel).
+    dc.addEventListener("open", () => {
+      const sal = etatGeneral && etatGeneral.salutation;
+      dc.send(JSON.stringify(sal ? { type: "response.create", response: { instructions: sal } } : { type: "response.create" }));
+    }, { once: true });
     pc.addEventListener("connectionstatechange", () => {
       if (!pc) return;
       if (pc.connectionState === "failed" || pc.connectionState === "disconnected") {
@@ -185,7 +203,8 @@ async function demarrer() {
     });
     const offre = await pc.createOffer();
     await pc.setLocalDescription(offre);
-    const r = await fetch("/api/session", { method: "POST", body: offre.sdp, headers: { "Content-Type": "application/sdp" } });
+    const voix = $("voix").value;
+    const r = await fetch("/api/session" + (voix ? "?voix=" + encodeURIComponent(voix) : ""), { method: "POST", body: offre.sdp, headers: { "Content-Type": "application/sdp" } });
     if (!r.ok) {
       let j; try { j = await r.json(); } catch (_) { j = { erreur: "Réponse inattendue du serveur (" + r.status + ")" }; }
       nettoyer();
@@ -273,6 +292,7 @@ function afficherAppel(e) {
 }
 
 function nettoyer() {
+  $("voix").disabled = false;
   if (sondage) { clearInterval(sondage); sondage = null; }
   try { if (dc) dc.close(); } catch (_) { }
   try { if (pc) pc.close(); } catch (_) { }
@@ -365,6 +385,7 @@ async function chargerTickets() {
 
 // ---------------------------------------------------------------- branchements
 $("btn-micro").addEventListener("click", demarrer);
+$("voix").addEventListener("change", () => localStorage.setItem("symps-voix", $("voix").value));
 $("btn-reessayer").addEventListener("click", () => { effacerErreur(); demarrer(); });
 $("btn-raccrocher").addEventListener("click", () => raccrocher(false));
 $("v-article").addEventListener("change", majChampsVerif);

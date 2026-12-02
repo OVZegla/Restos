@@ -182,12 +182,14 @@ def test_propositions_commerciales_une_fois(catalogue, dossier_fictif):
         s = await _outils(m, "r1", [("c1", "ajouter_article", {"article_id": "BURGER", "quantite": 1, "variante": "seul",
                                                                "choix": {"sauce": "andalouse"}})])
         prop = _res(s, "c1")["a_proposer"]
-        assert "en menu" in prop and "9 euros 50" in prop and "3 euros de plus" in prop
+        assert prop == "Je vous le fais en menu ? C'est 3 euros de plus."
+        assert "9,50 €" in _res(s, "c1")["details_proposition"]
         # deuxième burger seul : le menu n'est pas reproposé, mais frites + boisson oui
         s = await _outils(m, "r2", [("c2", "ajouter_article", {"article_id": "BURGER", "quantite": 1, "variante": "seul",
                                                                "choix": {"sauce": "ketchup"}})])
         prop = _res(s, "c2")["a_proposer"]
-        assert "frites" in prop and "boisson" in prop and "menu" not in prop
+        assert prop == "Avec ceci, une frite et une boisson ?"
+        assert "Frite 2,50 €" in _res(s, "c2")["details_proposition"]
         # mitraillette : rien de plus à proposer (déjà proposé)
         s = await _outils(m, "r3", [("c3", "ajouter_article", {"article_id": "MITRAILLETTE", "quantite": 1,
                                                                "choix": {"viande": "steak", "sauce": "samourai"}})])
@@ -195,7 +197,7 @@ def test_propositions_commerciales_une_fois(catalogue, dossier_fictif):
         # frites ajoutées : proposition de sauce (payante, article de la carte)
         s = await _outils(m, "r4", [("c4", "ajouter_article", {"article_id": "FRITE", "quantite": 1, "variante": "grande",
                                                                "en_plus_du_menu": True})])
-        assert "Sauce" in _res(s, "c4")["a_proposer"] and "0,50 €" in _res(s, "c4")["a_proposer"]
+        assert _res(s, "c4")["a_proposer"] == "Une sauce avec la frite ? C'est 50 centimes."
         # récapitulatif : la boisson a déjà été proposée, pas de dessert disponible -> récapitulatif direct
         s = await _outils(m, "r5", [("c5", "preparer_recapitulatif", {})])
         assert _res(s, "c5")["texte_a_lire"].startswith("1 Burger maison seul (sauce andalouse)")
@@ -212,8 +214,8 @@ def test_proposition_avant_recapitulatif(catalogue, dossier_fictif):
         s = await _outils(m, "r1", [("c1", "ajouter_article", {"article_id": "FRITE", "quantite": 1, "variante": "petite"}),
                                     ("c2", "preparer_recapitulatif", {})])
         r = _res(s, "c2")
-        assert "texte_a_lire" not in r and "boisson" in r["a_proposer"] and "dessert" in r["a_proposer"]
-        assert "Gaufre au sucre 3,00 €" in r["a_proposer"]
+        assert "texte_a_lire" not in r and r["a_proposer"] == "Une boisson ou un petit dessert avec ça ?"
+        assert "Gaufre au sucre 3,00 €" in r["details_proposition"]
         assert _meta(s) is None and m.recap is None  # pas de récapitulatif à confirmer
         await _dire(m, "u2", "Non merci.")
         s = await _outils(m, "r2", [("c3", "preparer_recapitulatif", {})])
@@ -351,7 +353,7 @@ def test_scenario_complet_interruption_correction_confirmation(catalogue, dossie
         await _dire(m, "u4", "Oui c'est parfait.")
         s = await _outils(m, "r10", [("c12", "confirmer_commande", {})])
         r = _res(s, "c12")
-        assert r["ok"] is True and r["numero_retrait"] == 1 and r["total_a_dire"] == "8 euros 30"
+        assert r["ok"] is True and r["numero_retrait"] == 1 and r["total"] == "8 euros 30"
         await _lire(m, "r11", "C'est noté, numéro 1, total 8 euros 30, à payer au retrait.", metadata=_meta(s))
         t = cuisine.ticket_par_appel("appel-1")
         assert t["total"] == 830 and [(l["quantite"], l["article_id"]) for l in t["lignes"]] == [(1, "BURGER"), (1, "CANETTE")]
@@ -435,7 +437,11 @@ def test_transfert_navigateur_et_telephone(catalogue, dossier_fictif):
 def test_instructions_contenu(catalogue):
     from commande import instructions
     txt = instructions(catalogue, "navigateur")
-    assert "Bonjour, ici l'assistante IA de Friterie de la Place. Qu'est-ce que je vous prépare ?" in txt
+    assert "Bonjour" not in txt and "ne redis jamais bonjour" in txt  # la salutation est envoyée à part
+    from commande import consigne_salutation
+    assert "« Bonjour, ici l'assistante IA de Friterie de la Place. Qu'est-ce que je vous prépare ? »" in \
+        consigne_salutation(catalogue)
+    assert "frites, burgers, snacks, sandwichs, boissons" in txt and "pas de formule menu" not in txt
     assert "BURGER" in txt and "9,50 €" in txt and "EN RUPTURE" in txt
     assert "ligne téléphonique" in txt
     assert "transferer_equipe puis" in instructions(catalogue, "telephone")

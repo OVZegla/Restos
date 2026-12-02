@@ -87,8 +87,11 @@ try {
   ok((await page.textContent("#panier-total")) === "0,00 €", "le panier vocal reste vide");
 
   console.log("3. Appel (faux OpenAI, conversation scriptée)");
+  await page.selectOption("#voix", "coral");
   await page.click("#btn-micro");
   await page.waitForFunction(() => !document.getElementById("btn-raccrocher").disabled);
+  ok(await page.isDisabled("#voix"), "choix de la voix verrouillé pendant l'appel");
+  ok(journalServeur.includes("voix coral"), "voix choisie transmise au serveur (coral)");
   const sdpEnvoye = await page.evaluate(() => window.__pc.reponse);
   ok(sdpEnvoye.startsWith("v=0"), "réponse SDP reçue du serveur Python");
   await page.waitForFunction(() => document.getElementById("ctrl-ticket").textContent === "9,00 €", null, { timeout: 15000 });
@@ -100,6 +103,8 @@ try {
   ok(ecarts.includes("Ticket = total attendu") && ecarts.includes("Mêmes articles") && !ecarts.includes("✗"), "aucun écart : " + ecarts.replace(/\s+/g, " "));
   const envoyes = await page.evaluate(() => window.__canal.envoyes.map((e) => e.type));
   ok(JSON.stringify(envoyes) === '["response.create"]', "le navigateur n'envoie que la demande de salutation : " + JSON.stringify(envoyes));
+  const sal = await page.evaluate(() => window.__canal.envoyes[0].response.instructions);
+  ok(sal.includes("Bonjour, ici l'assistante IA de Chez Toto"), "consigne de salutation envoyée une seule fois");
   await page.fill("#saisie-entendu", "9,50");
   ok((await page.textContent("#ctrl-ecarts")).includes("Écart entendu − ticket : 0,50 €"), "écart signalé si on saisit 9,50 €");
   await page.fill("#saisie-entendu", "");

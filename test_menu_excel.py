@@ -261,9 +261,18 @@ def test_propositions_carte_reelle(catalogue):
     m = MoteurCommande("appel-x", "navigateur", catalogue)
     ajouter = lambda **a: asyncio.run(m.executer("ajouter_article", a))  # noqa: E731
     r = ajouter(article_id="POC-002", quantite=1, choix={"sauce": "Andalouse"})
-    assert r["a_proposer"] == "Proposer Sandwich Thon en américain (+1,80 €)."
+    assert r["a_proposer"] == "Je vous le fais en américain ? C'est 1 euro 80 de plus."
     r = ajouter(article_id="POC-013", quantite=1, options=["americain"], choix={"sauce": "Ketchup"})
-    assert "frites (Moyenne frite 3,00 €, Grande frite 4,50 €)" in r["a_proposer"] and "boisson" in r["a_proposer"]
+    assert r["a_proposer"] == "Avec ceci, une frite et une boisson ?"
+    assert "Moyenne frite 3,00 €, Grande frite 4,50 €" in r["details_proposition"]
     r = asyncio.run(m.executer("preparer_recapitulatif", {}))
     # boisson déjà proposée ; desserts « À valider » donc non vendables par défaut : récapitulatif direct
     assert r["texte_a_lire"].endswith("Total : 12 euros 30.")
+
+
+def test_consigne_carte_reelle(catalogue):
+    from commande import instructions
+    txt = instructions(catalogue, "navigateur")
+    assert "Dis « chez Toto », jamais « chez Chez Toto »." in txt
+    assert "pas de formule menu" in txt  # colonne « Prix menu » vide : ne pas promettre un menu
+    assert "sandwichs, paninis, hamburgers, tacos, kebabs, frites, menus enfant, boissons" in txt

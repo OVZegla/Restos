@@ -25,7 +25,8 @@ from aiohttp import web
 import cuisine
 from menu import Carte, charger_env, euros
 from panier import chiffrer
-from voix import Config, ErreurOpenAI, FiltreSecrets, Gestionnaire, masquer
+from commande import consigne_salutation
+from voix import VOIX_REALTIME, Config, ErreurOpenAI, FiltreSecrets, Gestionnaire, masquer
 
 DOSSIER = Path(__file__).resolve().parent
 STATIC = DOSSIER / "static"
@@ -73,11 +74,13 @@ def creer_app(cfg: Config, carte: Carte) -> web.Application:
         return web.FileResponse(STATIC / "cuisine.html")
 
     async def etat(request):
-        carte.charger()
+        c = carte.charger()
         return web.json_response({
             "carte": carte.resume(),
             "cle_configuree": bool(cfg.cle),
             "modele": cfg.modele, "transcription": cfg.transcription, "voix": cfg.voix,
+            "voix_disponibles": VOIX_REALTIME,
+            "salutation": consigne_salutation(c) if c else None,
             "telephone": {"webhook": bool(cfg.secret_webhook), "transfert": bool(cfg.cible_transfert)},
             "appels_actifs": g.actifs(), "max_appels": cfg.max_appels, "duree_max_s": cfg.duree_max_s,
         })
@@ -116,11 +119,11 @@ def creer_app(cfg: Config, carte: Carte) -> web.Application:
         if not offre.startswith("v=0") or len(offre) > 200_000:
             return web.json_response({"ok": False, "erreur": "Offre SDP invalide"}, status=400)
         try:
-            reponse_sdp, appel = await g.session_navigateur(offre)
+            reponse_sdp, appel = await g.session_navigateur(offre, request.query.get("voix") or None)
         except ErreurOpenAI as e:
             log.warning("Session refusée : %s", e.message)
             return web.json_response(e.en_dict(), status=502 if e.statut else 409)
-        log.info("Appel navigateur démarré (%s)", appel.id_local)
+        log.info("Appel navigateur démarré (%s, voix %s)", appel.id_local, request.query.get("voix") or cfg.voix)
         return web.Response(text=reponse_sdp, content_type="application/sdp",
                             headers={"X-Appel-Id": appel.id_local})
 

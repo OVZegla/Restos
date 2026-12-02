@@ -31,7 +31,7 @@ from urllib.parse import urlsplit
 import aiohttp
 
 import cuisine
-from commande import OUTILS, MoteurCommande, instructions
+from commande import OUTILS, MoteurCommande, consigne_salutation, instructions
 
 log = logging.getLogger("symps")
 
@@ -126,7 +126,22 @@ class Config:
         return None
 
 
-def config_session(catalogue: dict, canal: str, cfg: Config) -> dict:
+# Voix proposées par l'API Realtime ; marin et cedar sont les plus récentes.
+VOIX_REALTIME = ["marin", "cedar", "coral", "shimmer", "sage", "alloy", "ash", "ballad", "echo", "verse"]
+
+
+def vocabulaire(catalogue: dict) -> str:
+    """Indice pour la transcription : noms de la carte (« andalouse » plutôt que « Hannibal »)."""
+    noms = []
+    for a in catalogue["articles"]:
+        for n in [a["libelle"]] + [v for c in a["choix"] for v in c["valeurs"]]:
+            if n and n not in noms and len(n) < 30:
+                noms.append(n)
+    return ("Commande au téléphone dans une friterie du Nord. Mots possibles : "
+            + ", ".join(noms))[:800]
+
+
+def config_session(catalogue: dict, canal: str, cfg: Config, voix: str | None = None) -> dict:
     td = {"type": cfg.vad, "interrupt_response": True, "create_response": True}
     if cfg.vad == "server_vad":
         td.update(silence_duration_ms=550, prefix_padding_ms=300)
@@ -137,11 +152,12 @@ def config_session(catalogue: dict, canal: str, cfg: Config) -> dict:
         "output_modalities": ["audio"],
         "audio": {
             "input": {
-                "transcription": {"model": cfg.transcription, "language": "fr"},
+                "transcription": {"model": cfg.transcription, "language": "fr",
+                                  "prompt": vocabulaire(catalogue)},
                 "turn_detection": td,
                 "noise_reduction": {"type": "near_field" if canal == "navigateur" else "far_field"},
             },
-            "output": {"voice": cfg.voix},
+            "output": {"voice": voix or cfg.voix},
         },
         "tools": OUTILS,
         "tool_choice": "auto",
@@ -262,7 +278,8 @@ class Appel:
                 self.ws = ws
                 self.statut = "ecoute"
                 if saluer:
-                    await self.envoyer({"type": "response.create"})
+                    await self.envoyer({"type": "response.create",
+                                        "response": {"instructions": consigne_salutation(self.moteur.catalogue)}})
                 limite = asyncio.get_running_loop().call_later(cfg.duree_max_s, lambda: asyncio.ensure_future(
                     self.raccrocher("durée maximale atteinte")))
                 try:
@@ -408,7 +425,10 @@ class Gestionnaire:
         return c
 
     # ------------------------------------------------------------------ navigateur
-    async def session_navigateur(self, offre_sdp: str) -> tuple[str, Appel]:
+    async def session_navigateur(self, offre_sdp: str, voix: str | None = None) -> tuple[str, Appel]:
+        if voix and voix not in VOIX_REALTIME:
+            raise ErreurOpenAI(0, "voix_inconnue", f"Voix inconnue : {voix}.",
+                               "Choisissez une voix dans la liste de la page.")
         if not self.cfg.cle:
             raise ErreurOpenAI(0, "cle_absente", "Aucune clé OpenAI configurée.",
                                "Copiez config.exemple en .env, renseignez OPENAI_API_KEY, puis redémarrez le serveur.")
@@ -419,7 +439,7 @@ class Gestionnaire:
         await self.ouvrir()
         form = aiohttp.FormData()
         form.add_field("sdp", offre_sdp, content_type="application/sdp")
-        form.add_field("session", json.dumps(config_session(catalogue, "navigateur", self.cfg), ensure_ascii=False),
+        form.add_field("session", json.dumps(config_session(catalogue, "navigateur", self.cfg, voix), ensure_ascii=False),
                        content_type="application/json")
         try:
             async with self.http.post(self.cfg.base_api + "/v1/realtime/calls", data=form,

@@ -206,8 +206,17 @@ Téléphone : Twilio ─▶ sip:proj_…@sip.api.openai.com ─▶ webhook realt
   avant confirmation n'écrit rien.
 * **Limites** : 2 appels simultanés et 5 minutes par appel, réglables par
   `MAX_APPELS_SIMULTANES` et `DUREE_MAX_APPEL_S`. Au-delà, l'appel est raccroché côté OpenAI.
-* **Modèles** : `gpt-realtime-2.1-mini`, voix `marin`, transcription `gpt-transcribe`. Si l'un
-  est inaccessible au projet, l'erreur exacte d'OpenAI s'affiche ; aucun autre modèle n'est essayé.
+* **Modèles** : `gpt-realtime-2.1-mini`, voix `marin` par défaut, transcription `gpt-transcribe`
+  (avec les noms de la carte comme vocabulaire, pour entendre « andalouse » et pas « Hannibal »).
+  Si l'un est inaccessible au projet, l'erreur exacte d'OpenAI s'affiche ; aucun autre modèle
+  n'est essayé.
+* **Voix** : la liste « Voix » à côté des boutons propose les 10 voix Realtime (marin, cedar,
+  coral, shimmer, sage, alloy, ash, ballad, echo, verse). Le choix se fait avant l'appel et reste
+  mémorisé dans le navigateur ; `VOIX=` dans `.env` change la voix par défaut (et celle du
+  téléphone). Le ton (enjoué, accent de France, phrases courtes) est fixé par la consigne.
+* **Concision** : une ou deux phrases par réponse, pas de phrase d'attente, salutation dite une
+  seule fois, total annoncé seulement au récapitulatif ou sur demande. L'audio de sortie est le
+  poste le plus cher (20 $/M jetons) : moins de mots, c'est moins cher et plus rapide.
 * **Mesures par appel**, affichées sur la page et dans `python cuisine.py appels` :
   * coût IA estimé : tarifs OpenAI relevés le 2 décembre 2026 — audio 10 $/M en entrée et
     20 $/M en sortie, texte 0,60 $/M (0,06 $/M en cache) et 2,40 $/M, transcription

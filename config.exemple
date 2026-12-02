@@ -27,6 +27,7 @@ OPENAI_API_KEY=
 # --- Réglages avancés (les valeurs par défaut conviennent) ---
 # REALTIME_MODEL=gpt-realtime-2.1-mini
 # TRANSCRIPTION_MODEL=gpt-transcribe
+# Voix par défaut (la page permet aussi de la choisir) : marin, cedar, coral, shimmer, sage, alloy, ash, ballad, echo, verse
 # VOIX=marin
 # DETECTION_TOUR=semantic_vad
 # MAX_APPELS_SIMULTANES=2
