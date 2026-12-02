@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cuisine — tickets</title>
+<link rel="stylesheet" href="/static/style.css">
+<style>
+  .tickets { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+  .tk { background: #fff; border-radius: 10px; padding: 12px 14px; box-shadow: 0 1px 4px rgba(0,0,0,.12); border-top: 8px solid #e08a00; }
+  .tk.pret { border-top-color: #2c6e49; } .tk.retire { opacity: .45; border-top-color: #999; }
+  .tk.nouveau { animation: flash 1s 3; }
+  @keyframes flash { 50% { background: #fff3cd; } }
+  .num { font-size: 2.2rem; font-weight: 800; }
+  .tk ul { padding-left: 18px; margin: 8px 0; font-size: 1.05rem; }
+  .tk .bas { display: flex; justify-content: space-between; align-items: center; font-weight: 700; }
+</style>
+</head>
+<body>
+<header><h1>Cuisine — commandes à emporter (paiement au retrait)</h1>
+  <span class="petit" style="color:#ccc">Actualisation automatique toutes les 2 s — <span id="maj"></span></span></header>
+<main><div id="tickets" class="tickets"><p>Aucun ticket aujourd'hui.</p></div></main>
+<script>
+"use strict";
+const euros = (c) => Math.floor(c / 100) + "," + String(c % 100).padStart(2, "0") + " €";
+const vus = new Set(); let premier = true;
+function el(tag, cls, txt) { const e = document.createElement(tag); if (cls) e.className = cls; if (txt !== undefined) e.textContent = txt; return e; }
+async function statut(id, s) {
+  await fetch(`/api/tickets/${id}/statut`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ statut: s }) });
+  charger();
+}
+async function charger() {
+  try {
+    const r = await (await fetch("/api/tickets")).json();
+    const div = document.getElementById("tickets");
+    if (!r.tickets.length) { div.replaceChildren(el("p", "", "Aucun ticket aujourd'hui.")); }
+    else div.replaceChildren(...r.tickets.map((t) => {
+      const c = el("div", "tk" + (t.statut === "prêt" ? " pret" : t.statut === "retiré" ? " retire" : "") + (!premier && !vus.has(t.id) ? " nouveau" : ""));
+      vus.add(t.id);
+      c.append(el("div", "num", "n° " + t.numero));
+      c.append(el("div", "petit", `${t.cree_le.slice(11, 16)} — ${t.canal === "telephone" ? "téléphone" + (t.client ? " " + t.client : "") : "test micro"} — ${t.statut}`));
+      const ul = el("ul");
+      for (const l of t.lignes) ul.append(el("li", "", `${l.quantite} × ${l.designation}`));
+      c.append(ul);
+      const bas = el("div", "bas"); bas.append(el("span", "", "Total " + euros(t.total)));
+      const b = el("span");
+      if (t.statut === "à préparer") { const x = el("button", "discret", "Prêt"); x.onclick = () => statut(t.id, "prêt"); b.append(x); }
+      if (t.statut === "prêt") { const x = el("button", "discret", "Retiré"); x.onclick = () => statut(t.id, "retiré"); b.append(x); }
+      bas.append(b); c.append(bas);
+      return c;
+    }));
+    premier = false;
+    document.getElementById("maj").textContent = "dernière mise à jour " + new Date().toLocaleTimeString("fr-FR");
+  } catch (e) { document.getElementById("maj").textContent = "serveur injoignable — relancez python serveur.py"; }
+}
+charger(); setInterval(charger, 2000);
+</script>
+</body>
+</html>

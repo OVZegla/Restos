@@ -1,0 +1,32 @@
+{
+  "restaurant": "Friterie de la Place",
+  "note": "Carte fictive de démonstration. Prix en centimes. Utilisée uniquement quand aucun classeur .xlsx n'est présent.",
+  "articles": [
+    {"id": "FRITE", "categorie": "Frites", "libelle": "Frite", "nom": "Frite",
+     "variantes": [{"id": "petite", "libelle": "petite", "prix": 250},
+                   {"id": "grande", "libelle": "grande", "prix": 350}]},
+    {"id": "BURGER", "categorie": "Burgers", "libelle": "Burger maison", "nom": "Burger maison",
+     "variantes": [{"id": "seul", "libelle": "seul", "prix": 650},
+                   {"id": "menu", "libelle": "en menu", "prix": 950}],
+     "options": [{"id": "cheddar", "libelle": "supplément cheddar", "prix": 80},
+                 {"id": "bacon", "libelle": "supplément bacon", "prix": 120}],
+     "remarque": "Le menu comprend une petite frite et une canette."},
+    {"id": "FRICADELLE", "categorie": "Snacks", "libelle": "Fricadelle", "nom": "Fricadelle",
+     "variantes": [{"id": "standard", "libelle": "", "prix": 250}]},
+    {"id": "MITRAILLETTE", "categorie": "Sandwichs", "libelle": "Mitraillette", "nom": "Mitraillette",
+     "variantes": [{"id": "standard", "libelle": "", "prix": 700}],
+     "choix": [{"id": "viande", "libelle": "viande", "valeurs": ["fricadelle", "poulet", "steak"], "obligatoire": true}],
+     "inclus": ["frites"]},
+    {"id": "SAUCE", "categorie": "Sauces", "libelle": "Sauce", "nom": "Sauce",
+     "variantes": [{"id": "standard", "libelle": "", "prix": 50}],
+     "choix": [{"id": "parfum", "libelle": "parfum", "valeurs": ["andalouse", "samouraï", "mayonnaise", "ketchup"], "obligatoire": true}]},
+    {"id": "CANETTE", "categorie": "Boissons", "libelle": "Canette", "nom": "Canette",
+     "variantes": [{"id": "standard", "libelle": "", "prix": 180}],
+     "choix": [{"id": "parfum", "libelle": "parfum", "valeurs": ["cola", "orange", "citron"], "obligatoire": true}]},
+    {"id": "EAU", "categorie": "Boissons", "libelle": "Eau plate 50 cl", "nom": "Eau plate 50 cl",
+     "variantes": [{"id": "standard", "libelle": "", "prix": 180}]},
+    {"id": "GAUFRE", "categorie": "Desserts", "libelle": "Gaufre au sucre", "nom": "Gaufre au sucre",
+     "variantes": [{"id": "standard", "libelle": "", "prix": 300}], "disponible": false,
+     "statut": "Rupture"}
+  ]
+}

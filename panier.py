@@ -1,0 +1,298 @@
+"""Règles du panier : validation des articles, variantes, options, choix, quantités et calcul en centimes.
+
+Le panier ne fait confiance à rien de ce que dit le modèle : chaque identifiant est vérifié
+contre le catalogue de l'appel (instantané figé au début de l'appel).
+"""
+from __future__ import annotations
+
+import re
+
+from menu import euros, euros_parle, normaliser
+
+QTE_MAX_LIGNE = 20
+LIGNES_MAX = 30
+
+
+class ErreurPanier(Exception):
+    def __init__(self, message: str, **details):
+        super().__init__(message)
+        self.message = message
+        self.details = details
+
+    def en_dict(self):
+        return {"ok": False, "erreur": self.message, **self.details}
+
+
+def _trouver(liste, valeur, quoi):
+    """Retrouve un élément par id ou par libellé (insensible aux accents)."""
+    if valeur is None:
+        return None
+    n = normaliser(valeur)
+    for e in liste:
+        if normaliser(e["id"]) == n or (e.get("libelle") and normaliser(e["libelle"]) == n):
+            return e
+    for e in liste:  # « americain » pour « en américain »
+        if e.get("libelle") and normaliser(e["libelle"]).endswith(" " + n):
+            return e
+    possibles = [e["libelle"] or e["id"] for e in liste]
+    raise ErreurPanier(f"{quoi} inconnu(e) : « {valeur} ».", possibles=possibles)
+
+
+class Panier:
+    def __init__(self, catalogue: dict):
+        self.catalogue = catalogue
+        self.index = {a["id"]: a for a in catalogue["articles"]}
+        self.lignes: list[dict] = []
+        self._prochain = 1
+        self.version = 0
+
+    # ------------------------------------------------------------------ construction d'une ligne
+    def _article(self, article_id):
+        a = self.index.get(str(article_id).strip()) if article_id is not None else None
+        if a is None:
+            # tolérance : nom exact
+            n = normaliser(article_id)
+            trouves = [x for x in self.catalogue["articles"]
+                       if normaliser(x["nom"]) == n or normaliser(x["libelle"]) == n]
+            if len(trouves) == 1:
+                a = trouves[0]
+            elif len(trouves) > 1:
+                raise ErreurPanier(f"« {article_id} » est ambigu : précisez lequel.",
+                                   candidats=[f"{x['id']} {x['nom']}" for x in trouves])
+        if a is None:
+            raise ErreurPanier(f"Article « {article_id} » absent de la carte. Ne l'ajoutez pas ; "
+                               "proposez un article de la carte.")
+        if not a.get("disponible", True):
+            raise ErreurPanier(f"{a['nom']} est en rupture aujourd'hui.")
+        return a
+
+    def _construire(self, article_id, quantite, variante, options, choix):
+        a = self._article(article_id)
+        q = self._quantite(quantite)
+        if len(a["variantes"]) == 1 and variante in (None, "", a["variantes"][0]["id"]):
+            v = a["variantes"][0]
+        elif variante in (None, ""):
+            if any(x["id"] == "standard" for x in a["variantes"]):
+                v = next(x for x in a["variantes"] if x["id"] == "standard")
+            else:
+                raise ErreurPanier(f"Précisez la variante de {a['nom']}.",
+                                   possibles=[x["libelle"] for x in a["variantes"]])
+        else:
+            v = _trouver(a["variantes"], variante, "Variante")
+        opts = []
+        for o in options or []:
+            ob = _trouver(a["options"], o, "Option") if a["options"] else None
+            if ob is None:
+                raise ErreurPanier(f"{a['nom']} n'a pas d'option « {o} ».")
+            if self._deja_inclus(a, ob["libelle"]):
+                raise ErreurPanier(f"« {ob['libelle']} » est déjà inclus dans {a['nom']} : "
+                                   "ne pas le facturer une seconde fois.")
+            if ob["id"] not in [x["id"] for x in opts]:
+                opts.append(ob)
+        ch = {}
+        choix = choix or {}
+        if isinstance(choix, str):
+            choix = {a["choix"][0]["id"]: choix} if a["choix"] else {"?": choix}
+        for c in a["choix"]:
+            val = choix.get(c["id"]) or choix.get(c["libelle"])
+            if val is None and len(a["choix"]) == 1 and len(choix) == 1:
+                val = next(iter(choix.values()))
+            if val is None:
+                if c.get("obligatoire"):
+                    raise ErreurPanier(f"Pour {a['nom']}, demandez le choix : {', '.join(c['valeurs'])}.",
+                                       possibles=c["valeurs"])
+                continue
+            trouve = [x for x in c["valeurs"] if normaliser(x) == normaliser(val)]
+            if not trouve:
+                raise ErreurPanier(f"« {val} » n'est pas proposé pour {a['nom']}.", possibles=c["valeurs"])
+            ch[c["id"]] = trouve[0]
+        inconnus = [k for k in choix if k not in [c["id"] for c in a["choix"]] + [c["libelle"] for c in a["choix"]]]
+        if inconnus and not a["choix"]:
+            raise ErreurPanier(f"{a['nom']} ne propose pas de choix à préciser.")
+        return {
+            "article_id": a["id"], "nom": a["nom"], "libelle": a["libelle"], "categorie": a["categorie"],
+            "variante": v["id"], "variante_libelle": v["libelle"],
+            "options": [o["id"] for o in opts], "options_libelles": [o["libelle"] for o in opts],
+            "choix": ch, "quantite": q,
+            "prix_variante": v["prix"], "cellule_variante": v["cellule"],
+            "prix_options": [{"id": o["id"], "prix": o["prix"], "cellule": o["cellule"]} for o in opts],
+            "inclus": a.get("inclus", []),
+        }
+
+    @staticmethod
+    def _deja_inclus(article, libelle):
+        n = normaliser(libelle)
+        return any(normaliser(i) and (normaliser(i) in n or n in normaliser(i)) for i in article.get("inclus", []))
+
+    @staticmethod
+    def _quantite(q):
+        try:
+            if isinstance(q, bool):
+                raise ValueError
+            qf = float(q if q is not None else 1)
+            if qf != int(qf):
+                raise ValueError
+            q = int(qf)
+        except (TypeError, ValueError):
+            raise ErreurPanier(f"Quantité invalide : {q!r}.")
+        if q < 1 or q > QTE_MAX_LIGNE:
+            raise ErreurPanier(f"Quantité hors limites ({q}) : entre 1 et {QTE_MAX_LIGNE}.")
+        return q
+
+    @staticmethod
+    def _cle(l):
+        return (l["article_id"], l["variante"], tuple(sorted(l["options"])), tuple(sorted(l["choix"].items())))
+
+    def _calculer(self, l):
+        l["prix_unitaire"] = l["prix_variante"] + sum(o["prix"] for o in l["prix_options"])
+        l["sous_total"] = l["prix_unitaire"] * l["quantite"]
+        l["designation"] = designation(l)
+        return l
+
+    def _modifie(self):
+        self.version += 1
+
+    # ------------------------------------------------------------------ opérations
+    def ajouter(self, article_id, quantite=1, variante=None, options=None, choix=None,
+                en_plus_du_menu=False) -> dict:
+        nouvelle = self._construire(article_id, quantite, variante, options, choix)
+        if not en_plus_du_menu:
+            mots_nouveau = _mots(nouvelle["nom"])
+            for l in self.lignes:
+                for inc in l["inclus"]:
+                    mi = _mots(inc)
+                    if mi and mi <= mots_nouveau:
+                        raise ErreurPanier(
+                            f"{l['nom']} inclut déjà « {inc} ». N'ajoutez {nouvelle['nom']} que si le client "
+                            "le veut en plus (rappeler avec en_plus_du_menu=true).")
+        for l in self.lignes:
+            if self._cle(l) == self._cle(nouvelle):
+                total_q = l["quantite"] + nouvelle["quantite"]
+                self._quantite(total_q)
+                l["quantite"] = total_q
+                self._calculer(l)
+                self._modifie()
+                return l
+        if len(self.lignes) >= LIGNES_MAX:
+            raise ErreurPanier("Panier plein.")
+        nouvelle["ligne"] = self._prochain
+        self._prochain += 1
+        self.lignes.append(self._calculer(nouvelle))
+        self._modifie()
+        return nouvelle
+
+    def ligne(self, ligne_id) -> dict:
+        try:
+            n = int(ligne_id)
+        except (TypeError, ValueError):
+            raise ErreurPanier(f"Numéro de ligne invalide : {ligne_id!r}.")
+        for l in self.lignes:
+            if l["ligne"] == n:
+                return l
+        raise ErreurPanier(f"La ligne {n} n'existe pas.", lignes=[l["ligne"] for l in self.lignes])
+
+    def modifier(self, ligne_id, quantite=None, variante=None, ajouter_options=None, retirer_options=None,
+                 choix=None) -> dict | None:
+        l = self.ligne(ligne_id)
+        if quantite is not None:
+            try:
+                if int(float(quantite)) == 0 and float(quantite) == 0:
+                    self.retirer(ligne_id)
+                    return None
+            except (TypeError, ValueError):
+                pass
+        opts = list(l["options"])
+        for o in retirer_options or []:
+            a = self.index[l["article_id"]]
+            ob = _trouver(a["options"], o, "Option") if a["options"] else None
+            if ob is None or ob["id"] not in opts:
+                raise ErreurPanier(f"La ligne {l['ligne']} n'a pas l'option « {o} ».")
+            opts.remove(ob["id"])
+        opts += list(ajouter_options or [])
+        nouvelle = self._construire(l["article_id"], l["quantite"] if quantite is None else quantite,
+                                    l["variante"] if variante is None else variante, opts,
+                                    l["choix"] if choix is None else choix)
+        nouvelle["ligne"] = l["ligne"]
+        idx = self.lignes.index(l)
+        self.lignes[idx] = self._calculer(nouvelle)
+        self._modifie()
+        return self.lignes[idx]
+
+    def retirer(self, ligne_id) -> dict:
+        l = self.ligne(ligne_id)
+        self.lignes.remove(l)
+        self._modifie()
+        return l
+
+    def vider(self):
+        self.lignes.clear()
+        self._modifie()
+
+    # ------------------------------------------------------------------ lecture
+    def total(self) -> int:
+        return sum(l["sous_total"] for l in self.lignes)
+
+    def resume(self) -> dict:
+        return {
+            "lignes": [{
+                "ligne": l["ligne"], "article_id": l["article_id"], "designation": l["designation"],
+                "nom": l["nom"], "variante": l["variante"], "options": l["options"], "choix": l["choix"],
+                "quantite": l["quantite"], "prix_unitaire": l["prix_unitaire"], "sous_total": l["sous_total"],
+                "prix_unitaire_texte": euros(l["prix_unitaire"]), "sous_total_texte": euros(l["sous_total"]),
+                "sources": sources_ligne(l),
+            } for l in self.lignes],
+            "total": self.total(),
+            "total_texte": euros(self.total()),
+            "total_a_dire": euros_parle(self.total()),
+            "version": self.version,
+        }
+
+    def texte_recapitulatif(self) -> str:
+        if not self.lignes:
+            return "Le panier est vide."
+        morceaux = [f"{l['quantite']} {l['designation']}" for l in self.lignes]
+        if len(morceaux) > 1:
+            corps = ", ".join(morceaux[:-1]) + " et " + morceaux[-1]
+        else:
+            corps = morceaux[0]
+        return f"{corps}. Total : {euros_parle(self.total())}."
+
+
+def _mots(texte) -> set:
+    """Mots significatifs au singulier : « Frites » et « Moyenne frite » partagent « frite »."""
+    return {m[:-1] if m.endswith("s") and len(m) > 4 else m
+            for m in re.findall(r"[a-z0-9]+", normaliser(texte)) if len(m) > 3}
+
+
+def designation(l: dict) -> str:
+    d = l["nom"]
+    if l.get("variante_libelle"):
+        d += f" {l['variante_libelle']}"
+    for o in l.get("options_libelles", []):
+        if o not in d:
+            d += f" {o}" if o.startswith("en ") else f" + {o}"
+    if l.get("choix"):
+        d += " (" + ", ".join(l["choix"].values()) + ")"
+    return re.sub(r"\s+", " ", d).strip()
+
+
+def sources_ligne(l: dict) -> str:
+    """Ex. 'Menu POC!D3 4,50 € + Menu POC!E3 1,80 €'"""
+    parts = [f"{l['cellule_variante']} {euros(l['prix_variante'])}"]
+    parts += [f"{o['cellule']} {euros(o['prix'])}" for o in l["prix_options"]]
+    return " + ".join(parts)
+
+
+def chiffrer(catalogue: dict, demandes: list[dict]) -> dict:
+    """Chiffre une liste de lignes sans état (outil « Vérifier une commande »)."""
+    p = Panier(catalogue)
+    erreurs = []
+    for i, d in enumerate(demandes or []):
+        try:
+            p.ajouter(d.get("article_id"), d.get("quantite", 1), d.get("variante"), d.get("options"),
+                      d.get("choix"), en_plus_du_menu=True)
+        except ErreurPanier as e:
+            erreurs.append({"index": i, **e.en_dict()})
+    r = p.resume()
+    r["erreurs"] = erreurs
+    return r

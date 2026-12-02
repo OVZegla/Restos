@@ -1,0 +1,11 @@
+.env
+*.db
+*.db-journal
+__pycache__/
+.pytest_cache/
+~$*.xlsx
+~$*.xlsm
+.venv/
+venv/
+test-results/
+node_modules/

@@ -1,0 +1,31 @@
+# Copiez ce fichier en « .env » (même dossier que serveur.py) puis remplissez-le.
+# .env est exclu de Git : votre clé ne sera jamais publiée.
+
+# --- Obligatoire pour le test au micro : c'est la SEULE variable nécessaire ---
+OPENAI_API_KEY=
+
+# --- Carte ---
+# Déposez le classeur .xlsx du restaurant à côté de serveur.py (nom libre).
+# S'il y a plusieurs classeurs, désignez celui du menu :
+# MENU_XLSX=Menu_Chez_Toto.xlsx
+# Feuille à lire si la détection automatique ne convient pas :
+# MENU_FEUILLE=Menu POC
+# 1 = vendre aussi les lignes « À valider » dont le prix est lisible (défaut 0 : lignes validées uniquement)
+# MENU_ACCEPTER_A_VALIDER=0
+# NOM_RESTAURANT=Chez Toto
+
+# --- Téléphone (Twilio -> OpenAI SIP) : facultatif ---
+# Secret de signature du webhook (platform.openai.com > Settings > Project > Webhooks), commence par whsec_
+# OPENAI_WEBHOOK_SECRET=
+# Numéro de l'équipe pour le transfert (format international), utilisé uniquement au téléphone :
+# NUMERO_EQUIPE=+33600000000
+
+# --- Réglages avancés (les valeurs par défaut conviennent) ---
+# REALTIME_MODEL=gpt-realtime-2.1-mini
+# TRANSCRIPTION_MODEL=gpt-transcribe
+# VOIX=marin
+# DETECTION_TOUR=semantic_vad
+# MAX_APPELS_SIMULTANES=2
+# DUREE_MAX_APPEL_S=300
+# PORT=8080
+# PORT_WEBHOOK=8081

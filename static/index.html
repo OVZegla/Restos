@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Assistant vocal — test au micro</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <h1 id="titre">Assistant vocal</h1>
+  <div id="carte-bandeau" class="bandeau">Chargement de la carte…</div>
+</header>
+
+<main>
+<section class="commandes">
+  <button id="btn-micro" class="gros vert">🎙️ Tester au micro</button>
+  <button id="btn-raccrocher" class="gros rouge" disabled>⏹ Raccrocher</button>
+  <a id="btn-tickets" class="gros bouton" href="/cuisine" target="_blank" rel="noopener">🧾 Voir les tickets</a>
+</section>
+
+<section id="statut" class="statut repos" aria-live="polite">
+  <span id="statut-icone">●</span> <span id="statut-texte">Prêt. Cliquez sur « Tester au micro ».</span>
+  <span id="niveaux"><span>micro</span><meter id="niv-micro" min="0" max="1" value="0"></meter>
+  <span>voix</span><meter id="niv-voix" min="0" max="1" value="0"></meter></span>
+</section>
+<section id="erreur" class="erreur" hidden>
+  <strong id="erreur-titre"></strong>
+  <div id="erreur-action"></div>
+  <button id="btn-reessayer">Réessayer</button>
+</section>
+
+<div class="grille">
+  <section class="carte-bloc">
+    <h2>Panier (calculé par le serveur)</h2>
+    <table id="panier"><thead><tr><th>Qté</th><th>Article</th><th>Prix unit.</th><th>Sous-total</th></tr></thead><tbody></tbody>
+      <tfoot><tr><td colspan="3">Total</td><td id="panier-total">0,00 €</td></tr></tfoot></table>
+    <p id="appel-infos" class="petit"></p>
+  </section>
+
+  <section class="carte-bloc">
+    <h2>Conversation</h2>
+    <div id="journal" class="journal"><p class="petit">La transcription apparaîtra ici.</p></div>
+  </section>
+</div>
+
+<section class="carte-bloc">
+  <h2>Contrôle après l'appel</h2>
+  <div class="trois">
+    <div><h3>Attendu (Excel)</h3><div id="ctrl-attendu" class="gros-montant">—</div>
+      <p class="petit">Rempli par « Vérifier une commande » ci-dessous (facultatif).</p></div>
+    <div><h3>Entendu</h3><div id="ctrl-entendu" class="gros-montant">—</div>
+      <p id="ctrl-entendu-source" class="petit"></p>
+      <label class="petit">Montant que vous avez entendu : <input id="saisie-entendu" inputmode="decimal" placeholder="ex. 12,00" size="8"></label></div>
+    <div><h3>Ticket cuisine</h3><div id="ctrl-ticket" class="gros-montant">—</div>
+      <p id="ctrl-ticket-num" class="petit"></p></div>
+  </div>
+  <ul id="ctrl-ecarts" class="ecarts"></ul>
+</section>
+
+<details class="carte-bloc" id="verif">
+  <summary><h2>Vérifier une commande (privé, facultatif)</h2></summary>
+  <p class="petit">Ces choix restent sur cet écran : ils ne remplissent pas le panier vocal, ne sont pas envoyés au modèle et ne créent aucun ticket.</p>
+  <div class="ligne-verif">
+    <select id="v-article"></select>
+    <select id="v-variante"></select>
+    <span id="v-options"></span>
+    <select id="v-choix" hidden></select>
+    <label>Qté <input id="v-qte" type="number" min="1" max="20" value="1"></label>
+    <button id="v-ajouter">Ajouter</button>
+    <button id="v-vider" class="discret">Vider</button>
+  </div>
+  <table id="v-table"><thead><tr><th>Qté</th><th>Article</th><th>Prix unit.</th><th>Sous-total</th><th>Cellules Excel</th><th></th></tr></thead><tbody></tbody>
+    <tfoot><tr><td colspan="3">Total attendu</td><td id="v-total">0,00 €</td><td colspan="2"></td></tr></tfoot></table>
+</details>
+
+<div class="grille">
+  <section class="carte-bloc">
+    <h2>Tickets confirmés aujourd'hui</h2>
+    <div id="tickets" class="petit">Aucun ticket.</div>
+  </section>
+  <section class="carte-bloc">
+    <h2>Configuration</h2>
+    <ul id="config" class="petit"></ul>
+    <button id="btn-diag" class="discret">Vérifier la clé et les modèles (gratuit)</button>
+    <button id="btn-recharger" class="discret">Recharger la carte</button>
+    <p id="diag" class="petit"></p>
+    <details><summary class="petit">Articles « à vérifier » (non vendus)</summary><ul id="a-verifier" class="petit"></ul></details>
+  </section>
+</div>
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>
