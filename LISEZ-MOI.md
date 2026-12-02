@@ -37,7 +37,24 @@ Le même résumé s'affiche dans la fenêtre de commande au démarrage. Le déta
 ou lancez `python menu.py` pour voir le nouveau rapport. Le serveur recharge aussi de lui-même
 au prochain appel. Un appel en cours garde les prix du début d'appel.
 
-### 1.3 Installation depuis un ordinateur propre
+### 1.3 Le plus simple : double-cliquer
+
+1. Récupérez le dossier : sur GitHub, choisissez la branche `claude/symps-vocal-restaurant-poc-4grand`,
+   puis « Code → Download ZIP », et dézippez-le (ou `git clone`, voir plus bas).
+2. **Windows** : double-cliquez **`Lancer.bat`**. **macOS** : clic droit sur **`lancer.command`** →
+   « Ouvrir » (la première fois, macOS demande confirmation pour un script téléchargé).
+3. Le premier lancement prépare tout seul l'environnement Python et installe les dépendances
+   (environ une minute), puis crée `.env` et l'ouvre dans le Bloc-notes (ou TextEdit) :
+   collez la clé après `OPENAI_API_KEY=`, enregistrez et fermez.
+4. Le serveur démarre et la page http://localhost:8080 s'ouvre dans le navigateur.
+   Laissez la fenêtre noire ouverte pendant les essais ; fermez-la pour tout arrêter.
+
+Les lancements suivants démarrent directement. Il faut seulement que Python 3.11 ou plus récent
+soit installé (le script ouvre la page de téléchargement s'il ne le trouve pas). Si Windows affiche
+« Windows a protégé votre ordinateur », cliquez sur « Informations complémentaires » puis
+« Exécuter quand même ». Les scripts n'affichent jamais la clé.
+
+### 1.3 bis Installation à la main
 
 Il faut Python 3.11 ou plus récent :
 * Windows : python.org, en cochant « Add python.exe to PATH », ou `winget install Python.Python.3.12` ;
@@ -83,7 +100,7 @@ le Bloc-notes propose d'enregistrer sous `.env.txt`, choisissez « Type : Tous l
 
 ### 1.5 Lancer le test au micro
 
-1. Lancez `python serveur.py` (ou `.venv\Scripts\python serveur.py`). Laissez la fenêtre ouverte.
+1. Double-cliquez `Lancer.bat` / `lancer.command`, ou lancez `python serveur.py` (ou `.venv\Scripts\python serveur.py`). Laissez la fenêtre ouverte.
 2. Ouvrez **http://localhost:8080** dans Chrome, Edge ou Firefox (`localhost`, pas une adresse IP).
 3. Facultatif : cliquez sur « Vérifier la clé et les modèles (gratuit) ». La réponse attendue est
    `gpt-realtime-2.1-mini accessible, gpt-transcribe accessible`.
@@ -348,6 +365,7 @@ trunk configuré (étapes 7 à 10), tunnel HTTPS, webhook OpenAI et `OPENAI_WEBH
 
 | Fichier | Rôle |
 |---|---|
+| `Lancer.bat`, `lancer.command` | lancement en double-clic (Windows, macOS) : installation la 1re fois, `.env`, serveur, navigateur |
 | `serveur.py` | serveur aiohttp : page `:8080`, API locale, webhook `:8081` |
 | `voix.py` | sessions OpenAI Realtime (WebRTC, SIP), canal de contrôle, erreurs, signature du webhook |
 | `commande.py` | moteur commun : outils, consigne vocale, règles de confirmation, coûts, montant entendu |

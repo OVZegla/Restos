@@ -16,6 +16,7 @@ import logging
 import os
 import re
 import sys
+import webbrowser
 from datetime import datetime
 from pathlib import Path
 
@@ -223,6 +224,8 @@ async def _principal(port: int, port_wh: int, hote: str):
         await runner_wh.setup()
         await web.TCPSite(runner_wh, hote, port_wh).start()
     print(bandeau(cfg, carte, port, port_wh), flush=True)
+    if "--ouvrir" in sys.argv:  # utilisé par Lancer.bat / lancer.command
+        webbrowser.open(f"http://localhost:{port}")
     try:
         await asyncio.Event().wait()
     finally:
