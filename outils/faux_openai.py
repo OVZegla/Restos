@@ -200,8 +200,8 @@ async def scenario_demo(c: Canal):
     await asyncio.sleep(0.3)
     await c.reponse_vocale("r0", "Bonjour, ici l'assistante IA de Chez Toto. Qu'est-ce que je vous prépare ?")
     await asyncio.sleep(0.5)
-    await c.client_dit("u1", "Je vais prendre un cheese burger et deux canettes. Combien ça fait ?")
-    await c.appels_outils("r1", [("c1", "ajouter_article", {"article_id": "POC-013", "quantite": 1}),
+    await c.client_dit("u1", "Je vais prendre un cheese burger sauce andalouse et deux canettes. Combien ça fait ?")
+    await c.appels_outils("r1", [("c1", "ajouter_article", {"article_id": "POC-013", "quantite": 1, "choix": {"sauce": "Andalouse"}}),
                                  ("c2", "ajouter_article", {"article_id": "POC-053", "quantite": 2}),
                                  ("c3", "preparer_recapitulatif", {})])
     rc = await c.attendre(lambda e: e.get("type") == "response.create")

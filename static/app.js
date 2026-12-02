@@ -131,10 +131,11 @@ async function recalculerVerif() {
   majControle();
 }
 
+// Les choix (sauce, boisson du menu, plat du menu enfant) ne changent pas le prix : ils ne comptent pas
+// dans la comparaison attendu / ticket.
 function cleLigne(l) {
   const opts = [...(l.options || [])].sort().join("+");
-  const ch = Object.values(l.choix || {}).join("+");
-  return `${l.article_id}|${l.variante || ""}|${opts}|${ch}`;
+  return `${l.article_id}|${l.variante || ""}|${opts}`;
 }
 
 function retirerVerif(ligne) {

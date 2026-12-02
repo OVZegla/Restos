@@ -82,9 +82,10 @@ try {
     await dire("p2");
     e = await silence(60000, "après correction");
     log("PANIER après correction :", resume(e), "| recap :", e.recap && e.recap.texte, "complet:", e.recap && e.recap.complet);
-    for (let i = 0; i < 2 && !(e.recap && e.recap.complet && e.recap.version === e.panier.version); i++) {
-      log("… récapitulatif pas encore relu en entier, j'attends");
-      await page.waitForTimeout(3000); e = await silence(30000);
+    for (let i = 0; i < 3 && !(e.recap && e.recap.complet && e.recap.version === e.panier.version); i++) {
+      // pas de récapitulatif à jour : elle vient sans doute de faire une proposition (sauce pour la frite…)
+      log("… pas de récapitulatif à jour, je réponds « non merci »");
+      await dire("non_merci"); e = await silence(45000, "après non merci");
     }
     await dire("p3");
     e = await attendre((x) => x.ticket, 40000, "ticket");

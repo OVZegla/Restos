@@ -366,7 +366,7 @@ def importer_classeur(chemin: Path, env: dict | None = None) -> dict:
         "a_verifier": a_verifier,
         "remarques": remarques,
         "avertissements": avertissements,
-    }
+    } | {"regles_comptoir": appliquer_regles_comptoir(bruts, a_verifier, env)}
 
 
 def _nommer(articles: list[dict]):
@@ -401,8 +401,65 @@ def nom_depuis_fichier(nom: str) -> str:
     return base or "le restaurant"
 
 
+# --------------------------------------------------------------------------- règles de comptoir
+# Choix sans effet sur le prix, ajoutés après l'import (le classeur n'est jamais modifié) :
+#  * sauce comprise pour les sandwichs, burgers, tacos… (liste lue dans la rubrique « Sauces ») ;
+#    une deuxième sauce passe par l'article « Sauce supplémentaire » de la carte, payant ;
+#  * boisson à choisir quand un article est pris « en menu » (colonne Prix menu remplie).
+SAUCE_CATEGORIES_DEFAUT = "Sandwichs,Hamburgers,Burgers,Tacos,Kebabs,Américains,Naans"
+SAUCE_EXCLURE_DEFAUT = "nutella|chocolat|confiture|sucre"
+
+
+def _est_categorie(article: dict, *racines: str) -> bool:
+    c = normaliser(article.get("categorie"))
+    return any(c.startswith(r) for r in racines)
+
+
+def appliquer_regles_comptoir(articles: list[dict], a_verifier: list[dict], env: dict | None) -> dict:
+    env = env or {}
+    brut = env.get("SAUCE_CATEGORIES")
+    categories = [c.strip() for c in (SAUCE_CATEGORIES_DEFAUT if brut is None else brut).split(",") if c.strip()]
+    cats = {normaliser(c) for c in categories}
+    exclure = re.compile(env.get("SAUCE_EXCLURE") or SAUCE_EXCLURE_DEFAUT)
+
+    sauces: list[str] = []
+    for a in list(articles) + list(a_verifier):
+        if not _est_categorie(a, "sauce"):
+            continue
+        noms = a["choix"][0]["valeurs"] if a.get("choix") else [a["libelle"]]
+        for n in noms:
+            if n and normaliser(n) not in map(normaliser, sauces):
+                sauces.append(n)
+    boissons: list[str] = []
+    for a in articles:
+        if _est_categorie(a, "boisson") and a.get("disponible", True):
+            if a.get("choix"):
+                boissons += [f"{a['libelle']} {v}" for v in a["choix"][0]["valeurs"]]
+            else:
+                boissons.append(a["libelle"])
+
+    avec_sauce, avec_boisson = [], []
+    for a in articles:
+        ids = {c["id"] for c in a["choix"]}
+        nom = normaliser(a["nom"])
+        if sauces and "sauce" not in ids:
+            if normaliser(a["categorie"]) in cats and not exclure.search(nom):
+                a["choix"].append({"id": "sauce", "libelle": "sauce", "valeurs": sauces + ["sans sauce"],
+                                   "obligatoire": True, "comprise": True})
+                avec_sauce.append(a["id"])
+            elif _est_categorie(a, "supplement") and "sauce" in nom:
+                a["choix"].append({"id": "sauce", "libelle": "sauce", "valeurs": list(sauces), "obligatoire": True})
+        if boissons and "boisson" not in ids and any(v["id"] == "menu" for v in a["variantes"]):
+            a["choix"].append({"id": "boisson", "libelle": "boisson du menu", "valeurs": list(boissons),
+                               "obligatoire": True, "variantes": ["menu"]})
+            avec_boisson.append(a["id"])
+    return {"sauces": sauces, "boissons": boissons, "categories_sauce": categories,
+            "articles_avec_sauce": avec_sauce, "articles_menu_boisson": avec_boisson}
+
+
 # --------------------------------------------------------------------------- carte fictive
-def charger_menu_fictif(chemin: Path = MENU_FICTIF) -> dict:
+def charger_menu_fictif(chemin: Path = MENU_FICTIF, env: dict | None = None) -> dict:
+    env = {} if env is None else env
     data = json.loads(Path(chemin).read_text(encoding="utf-8"))
     for a in data["articles"]:
         a.setdefault("options", [])
@@ -426,6 +483,7 @@ def charger_menu_fictif(chemin: Path = MENU_FICTIF) -> dict:
         "a_verifier": [],
         "remarques": ["Carte fictive : aucun classeur Excel trouvé à côté de serveur.py."],
         "avertissements": [],
+        "regles_comptoir": appliquer_regles_comptoir(data["articles"], [], env),
     }
 
 
@@ -462,7 +520,7 @@ class Carte:
             return None
         if genre == "aucun":
             self.catalogue = charger_menu_fictif(self.dossier / "menu.json" if (self.dossier / "menu.json").exists()
-                                                 else MENU_FICTIF)
+                                                 else MENU_FICTIF, self.env)
             return self.catalogue
         try:
             self.catalogue = importer_classeur(Path(chemin), self.env)

@@ -39,8 +39,9 @@ def _trouver(liste, valeur, quoi):
 
 
 class Panier:
-    def __init__(self, catalogue: dict):
+    def __init__(self, catalogue: dict, exiger_choix: bool = True):
         self.catalogue = catalogue
+        self.exiger_choix = exiger_choix  # False pour « Vérifier une commande » : les choix ne changent pas le prix
         self.index = {a["id"]: a for a in catalogue["articles"]}
         self.lignes: list[dict] = []
         self._prochain = 1
@@ -89,25 +90,22 @@ class Panier:
             if ob["id"] not in [x["id"] for x in opts]:
                 opts.append(ob)
         ch = {}
-        choix = choix or {}
-        if isinstance(choix, str):
-            choix = {a["choix"][0]["id"]: choix} if a["choix"] else {"?": choix}
-        for c in a["choix"]:
-            val = choix.get(c["id"]) or choix.get(c["libelle"])
-            if val is None and len(a["choix"]) == 1 and len(choix) == 1:
-                val = next(iter(choix.values()))
+        applicables = [c for c in a["choix"] if not c.get("variantes") or v["id"] in c["variantes"]]
+        donnes = self._ranger_choix(a, applicables, choix)
+        for c in applicables:
+            val = donnes.get(c["id"])
             if val is None:
-                if c.get("obligatoire"):
-                    raise ErreurPanier(f"Pour {a['nom']}, demandez le choix : {', '.join(c['valeurs'])}.",
-                                       possibles=c["valeurs"])
+                if c.get("obligatoire") and self.exiger_choix:
+                    q = "quelle sauce (une sauce comprise)" if c["id"] == "sauce" else \
+                        "quelle boisson pour le menu" if c["id"] == "boisson" else "le choix"
+                    raise ErreurPanier(f"Pour {a['nom']}, demandez {q} : {', '.join(c['valeurs'])}.",
+                                       choix_manquant=c["id"], possibles=c["valeurs"])
                 continue
-            trouve = [x for x in c["valeurs"] if normaliser(x) == normaliser(val)]
-            if not trouve:
-                raise ErreurPanier(f"« {val} » n'est pas proposé pour {a['nom']}.", possibles=c["valeurs"])
-            ch[c["id"]] = trouve[0]
-        inconnus = [k for k in choix if k not in [c["id"] for c in a["choix"]] + [c["libelle"] for c in a["choix"]]]
-        if inconnus and not a["choix"]:
-            raise ErreurPanier(f"{a['nom']} ne propose pas de choix à préciser.")
+            trouve = _valeur_choix(c, val)
+            if trouve is None:
+                raise ErreurPanier(f"« {val} » n'est pas proposé pour {a['nom']} ({c['libelle']}).",
+                                   possibles=c["valeurs"])
+            ch[c["id"]] = trouve
         return {
             "article_id": a["id"], "nom": a["nom"], "libelle": a["libelle"], "categorie": a["categorie"],
             "variante": v["id"], "variante_libelle": v["libelle"],
@@ -117,6 +115,35 @@ class Panier:
             "prix_options": [{"id": o["id"], "prix": o["prix"], "cellule": o["cellule"]} for o in opts],
             "inclus": a.get("inclus", []),
         }
+
+    @staticmethod
+    def _ranger_choix(a, applicables, choix) -> dict:
+        """Accepte {"sauce": "andalouse"}, {"au choix": "nuggets"} ou une simple chaîne."""
+        if not choix:
+            return {}
+        if isinstance(choix, str):
+            for c in applicables:
+                if _valeur_choix(c, choix) is not None:
+                    return {c["id"]: choix}
+            if applicables:
+                return {applicables[0]["id"]: choix}
+            raise ErreurPanier(f"{a['nom']} ne propose pas de choix à préciser.")
+        if not isinstance(choix, dict):
+            raise ErreurPanier(f"Choix illisible pour {a['nom']}.")
+        r = {}
+        for k, val in choix.items():
+            if val in (None, ""):
+                continue
+            c = next((c for c in a["choix"] if normaliser(k) in (normaliser(c["id"]), normaliser(c["libelle"]))), None)
+            if c is None and len(applicables) == 1 and len(choix) == 1:
+                c = applicables[0]
+            if c is None:
+                if not a["choix"]:
+                    raise ErreurPanier(f"{a['nom']} ne propose pas de choix à préciser.")
+                raise ErreurPanier(f"{a['nom']} n'a pas de choix « {k} ».",
+                                   possibles=[x["id"] for x in a["choix"]])
+            r[c["id"]] = val  # un choix réservé au menu est ignoré pour une autre version
+        return r
 
     @staticmethod
     def _deja_inclus(article, libelle):
@@ -210,12 +237,20 @@ class Panier:
         opts += list(ajouter_options or [])
         nouvelle = self._construire(l["article_id"], l["quantite"] if quantite is None else quantite,
                                     l["variante"] if variante is None else variante, opts,
-                                    l["choix"] if choix is None else choix)
+                                    self._fusionner_choix(l, choix))
         nouvelle["ligne"] = l["ligne"]
         idx = self.lignes.index(l)
         self.lignes[idx] = self._calculer(nouvelle)
         self._modifie()
         return self.lignes[idx]
+
+    def _fusionner_choix(self, l, choix):
+        """Changer la sauce ne doit pas effacer la boisson du menu (et inversement)."""
+        if choix is None:
+            return l["choix"]
+        a = self.index[l["article_id"]]
+        nouveaux = self._ranger_choix(a, a["choix"], choix)
+        return {**l["choix"], **nouveaux}
 
     def retirer(self, ligne_id) -> dict:
         l = self.ligne(ligne_id)
@@ -257,6 +292,23 @@ class Panier:
         return f"{corps}. Total : {euros_parle(self.total())}."
 
 
+def _cle_txt(t) -> str:
+    return "".join(ch for ch in normaliser(t) if ch.isalnum())
+
+
+def _valeur_choix(c: dict, val) -> str | None:
+    """« Andalouse », « sauce andalouse », « canette » pour « Canettes »… -> valeur exacte de la carte."""
+    k = _cle_txt(val)
+    if not k:
+        return None
+    variantes_k = {k, k.removeprefix(_cle_txt(c["id"])), k.removeprefix("sauce"), k.removeprefix("une"), k.removeprefix("un")}
+    for x in c["valeurs"]:
+        kx = _cle_txt(x)
+        if kx in variantes_k or kx.rstrip("s") in {v.rstrip("s") for v in variantes_k if v}:
+            return x
+    return None
+
+
 def _mots(texte) -> set:
     """Mots significatifs au singulier : « Frites » et « Moyenne frite » partagent « frite »."""
     return {m[:-1] if m.endswith("s") and len(m) > 4 else m
@@ -271,7 +323,10 @@ def designation(l: dict) -> str:
         if o not in d:
             d += f" {o}" if o.startswith("en ") else f" + {o}"
     if l.get("choix"):
-        d += " (" + ", ".join(l["choix"].values()) + ")"
+        d += " (" + ", ".join(f"sauce {v}" if k == "sauce" and not normaliser(v).startswith("sans")
+                              and "sauce" not in normaliser(l["nom"]) else
+                              f"boisson : {v}" if k == "boisson" else v
+                              for k, v in l["choix"].items()) + ")"
     return re.sub(r"\s+", " ", d).strip()
 
 
@@ -284,7 +339,7 @@ def sources_ligne(l: dict) -> str:
 
 def chiffrer(catalogue: dict, demandes: list[dict]) -> dict:
     """Chiffre une liste de lignes sans état (outil « Vérifier une commande »)."""
-    p = Panier(catalogue)
+    p = Panier(catalogue, exiger_choix=False)
     erreurs = []
     for i, d in enumerate(demandes or []):
         try:

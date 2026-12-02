@@ -13,6 +13,10 @@ OPENAI_API_KEY=
 # 1 = vendre aussi les lignes « À valider » dont le prix est lisible (défaut 0 : lignes validées uniquement)
 # MENU_ACCEPTER_A_VALIDER=0
 # NOM_RESTAURANT=Chez Toto
+# Sauce comprise demandée pour ces rubriques (vide = jamais de question de sauce) :
+# SAUCE_CATEGORIES=Sandwichs,Hamburgers,Burgers,Tacos,Kebabs,Américains,Naans
+# Articles de ces rubriques sans sauce (expression régulière sur le nom, sans accents) :
+# SAUCE_EXCLURE=nutella|chocolat|confiture|sucre
 
 # --- Téléphone (Twilio -> OpenAI SIP) : facultatif ---
 # Secret de signature du webhook (platform.openai.com > Settings > Project > Webhooks), commence par whsec_

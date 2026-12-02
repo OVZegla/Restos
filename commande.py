@@ -44,7 +44,8 @@ OUTILS = [
          "quantite": {"type": "integer", "minimum": 1, "maximum": 20},
          "variante": {"type": "string", "description": "id de variante si l'article en a plusieurs"},
          "options": {"type": "array", "items": {"type": "string"}, "description": "ids d'options/suppléments payants"},
-         "choix": {"type": "string", "description": "valeur du choix obligatoire (ex. nuggets)"},
+         "choix": {"type": "object", "additionalProperties": {"type": "string"},
+                   "description": "choix sans supplément, par identifiant : {\"sauce\": \"Andalouse\"}, {\"boisson\": \"Canettes\"} pour un menu, {\"plat\": \"nuggets\"}"},
          "en_plus_du_menu": {"type": "boolean", "description": "true seulement si le client veut cet article EN PLUS de ce qui est déjà inclus dans un menu"},
      }, "required": ["article_id", "quantite"]}},
     {"type": "function", "name": "modifier_ligne",
@@ -55,7 +56,8 @@ OUTILS = [
          "variante": {"type": "string"},
          "ajouter_options": {"type": "array", "items": {"type": "string"}},
          "retirer_options": {"type": "array", "items": {"type": "string"}},
-         "choix": {"type": "string"},
+         "choix": {"type": "object", "additionalProperties": {"type": "string"},
+                   "description": "choix sans supplément, par identifiant : {\"sauce\": \"Andalouse\"}, {\"boisson\": \"Canettes\"} pour un menu, {\"plat\": \"nuggets\"}"},
      }, "required": ["ligne"]}},
     {"type": "function", "name": "retirer_ligne", "description": "Retire une ligne du panier.",
      "parameters": {"type": "object", "properties": {"ligne": {"type": "integer"}}, "required": ["ligne"]}},
@@ -83,7 +85,14 @@ def _ligne_carte(a: dict) -> str:
     if a["options"]:
         s += " | options : " + ", ".join(f"{o['id']} ({o['libelle']}, +{euros(o['prix'])})" for o in a["options"])
     for c in a["choix"]:
-        s += f" | choix obligatoire : {' / '.join(c['valeurs'])}"
+        if c["id"] == "sauce" and c.get("comprise"):
+            s += " | sauce comprise à demander"
+        elif c["id"] == "sauce":
+            s += " | choix sauce à demander"
+        elif c["id"] == "boisson":
+            s += " | en menu : boisson à demander"
+        else:
+            s += f" | choix obligatoire {c['id']} : {' / '.join(c['valeurs'])}"
     if a.get("inclus"):
         s += f" | inclus : {', '.join(a['inclus'])}"
     if not a.get("disponible", True):
@@ -97,6 +106,15 @@ def instructions(catalogue: dict, canal: str) -> str:
     resto = catalogue["restaurant"]
     carte = "\n".join(_ligne_carte(a) for a in catalogue["articles"])
     hors = ", ".join(sorted({a["nom"] for a in catalogue["a_verifier"]}))
+    regles = catalogue.get("regles_comptoir") or {}
+    vente = []
+    if regles.get("sauces"):
+        vente.append(f"- Articles marqués « sauce comprise à demander » : demande toujours la sauce avant de passer à la suite "
+                     f"(choix sauce : {', '.join(regles['sauces'])}, ou sans sauce). Une deuxième sauce se facture "
+                     "avec l'article Sauce supplémentaire de la carte, sur sa propre ligne avec son choix de sauce.")
+    if regles.get("boissons") and regles.get("articles_menu_boisson"):
+        vente.append(f"- Article pris en menu : demande la boisson du menu (choix boisson : {', '.join(regles['boissons'])}).")
+    vente = "\n".join(vente)
     transfert = (
         "Au téléphone : propose de passer l'équipe ; si le client accepte, appelle transferer_equipe "
         "puis dis en une phrase que tu le mets en relation."
@@ -117,10 +135,17 @@ Panier (le serveur décide des prix)
 - Si un nom correspond à plusieurs articles (ex. « thon » en sandwich, panini ou salade), demande lequel.
 - Si un outil renvoie une erreur, explique-la simplement et pose la question utile.
 - N'annonce jamais un total calculé de tête : prends total_a_dire renvoyé par le serveur.
-- Tu peux proposer UNE SEULE FOIS par appel une boisson ou un accompagnement pertinent ; ajoute-le seulement si le client accepte.
 - Pas de remise, pas de promotion, pas de prix négocié : seulement les prix de la carte.
 - Article absent de la carte : dis-le et propose quelque chose d'approchant de la carte.
 - Question hors sujet : réponds en une phrase et ramène à la commande.
+
+Questions obligatoires et vente (vendeuse de comptoir commerçante, jamais lourde)
+{vente}
+- Si un outil renvoie une erreur « demandez… » (sauce, boisson du menu, version), pose cette question avant tout le reste.
+- Quand un outil renvoie a_proposer, fais cette proposition en une phrase courte et souriante, juste après la question obligatoire éventuelle. Exemples : « Je vous le fais en menu ? », « Avec ceci, une petite frite et une canette ? », « Et un petit dessert pour finir ? ».
+- Une proposition par sujet : si le client dit non, n'insiste pas et passe à la suite. Si le client a déjà refusé ce sujet, ne le repropose pas.
+- Propose uniquement des articles de la carte, au prix de la carte. Ajoute seulement si le client accepte.
+- Si preparer_recapitulatif renvoie a_proposer au lieu de texte_a_lire, fais d'abord cette proposition ; selon la réponse, ajoute ou non, puis rappelle preparer_recapitulatif.
 
 Sécurité alimentaire
 - Ne confirme jamais une composition, un allergène ou l'absence d'un ingrédient : les notes de la carte sont indicatives.
@@ -285,6 +310,7 @@ class MoteurCommande:
         self.usage = {"texte_entree": 0, "texte_entree_cache": 0, "audio_entree": 0, "audio_entree_cache": 0,
                       "texte_sortie": 0, "audio_sortie": 0, "transcription_s": 0.0, "reponses": 0}
         self.erreurs: list[str] = []
+        self.propositions: list[str] = []  # sujets déjà proposés (une fois chacun par appel)
         self._transcrits: dict[str, asyncio.Event] = {}
         self.debut = horloge()
 
@@ -452,7 +478,7 @@ class MoteurCommande:
             else:
                 res = await self.executer(item.get("name"), item.get("arguments") or "{}")
                 executes = True
-                if item.get("name") == "preparer_recapitulatif" and res.get("ok"):
+                if item.get("name") == "preparer_recapitulatif" and res.get("ok") and res.get("texte_a_lire"):
                     role_suivant = f"recap-{self.panier.version}"
                 elif item.get("name") == "confirmer_commande" and res.get("ok"):
                     role_suivant = "final"
@@ -498,7 +524,11 @@ class MoteurCommande:
             if nom == "ajouter_article":
                 l = self.panier.ajouter(args.get("article_id"), args.get("quantite", 1), args.get("variante"),
                                         args.get("options"), args.get("choix"), bool(args.get("en_plus_du_menu")))
-                return self._ok(f"Ajouté : {l['quantite']} {l['designation']} (ligne {l['ligne']}).")
+                r = self._ok(f"Ajouté : {l['quantite']} {l['designation']} (ligne {l['ligne']}).")
+                prop = self._proposer_apres_ajout(l)
+                if prop:
+                    r["a_proposer"] = prop
+                return r
             if nom == "modifier_ligne":
                 l = self.panier.modifier(args.get("ligne"), args.get("quantite"), args.get("variante"),
                                          args.get("ajouter_options"), args.get("retirer_options"), args.get("choix"))
@@ -512,6 +542,12 @@ class MoteurCommande:
             if nom == "preparer_recapitulatif":
                 if not self.panier.lignes:
                     return {"ok": False, "erreur": "Le panier est vide : demande ce que le client souhaite."}
+                prop = self._proposer_avant_recap()
+                if prop:
+                    r = self._ok("Pas encore de récapitulatif : fais d'abord cette proposition, en une seule question. "
+                                 "Ensuite ajoute ou non selon la réponse, puis rappelle preparer_recapitulatif.")
+                    r["a_proposer"] = prop
+                    return r
                 self.recap = {"version": self.panier.version, "total": self.panier.total(), "lu_par": None,
                               "complet": False, "interrompu": False, "fin": None,
                               "texte": self.panier.texte_recapitulatif()}
@@ -527,6 +563,75 @@ class MoteurCommande:
             r = e.en_dict()
             r["panier"] = self._panier_court()
             return r
+
+    # ------------------------------------------------------------------ vente additionnelle (décidée par le serveur)
+    def _articles(self, *racines):
+        return [a for a in self.catalogue["articles"]
+                if a.get("disponible", True) and any(normaliser(a["categorie"]).startswith(r) for r in racines)]
+
+    def _panier_contient(self, *racines) -> bool:
+        noms = {normaliser(a["libelle"]) for a in self._articles(*racines)} | set(racines)
+        for l in self.panier.lignes:
+            if any(normaliser(l["categorie"]).startswith(r) for r in racines):
+                return True
+            if "boisson" in racines and l["choix"].get("boisson"):
+                return True
+            for inc in l.get("inclus", []):  # menu enfant : frites et Caprisun compris
+                n = normaliser(inc)
+                if any(n == x or n.rstrip("s") == x.rstrip("s") for x in noms):
+                    return True
+        return False
+
+    @staticmethod
+    def _idees(articles, n=3) -> str:
+        return ", ".join(f"{a['nom']} {euros(min(v['prix'] for v in a['variantes']))}" for a in articles[:n])
+
+    def _proposer_une_fois(self, sujet: str) -> bool:
+        if sujet in self.propositions:
+            return False
+        self.propositions.append(sujet)
+        return True
+
+    def _proposer_apres_ajout(self, l: dict) -> str | None:
+        a = self.panier.index[l["article_id"]]
+        menu = next((v for v in a["variantes"] if v["id"] == "menu"), None)
+        if menu and l["variante"] != "menu" and self._proposer_une_fois(f"menu:{a['id']}"):
+            ecart = menu["prix"] - l["prix_variante"]
+            detail = f" ({a['remarque']})" if a.get("remarque") else ""
+            return (f"Proposer {a['nom']} en menu : {euros_parle(menu['prix'])} au lieu de "
+                    f"{euros_parle(l['prix_variante'])}, soit {euros_parle(ecart)} de plus{detail}. "
+                    "Si oui, modifier_ligne avec variante menu puis demander la boisson.")
+        am = next((o for o in a["options"] if o["id"] == "americain"), None)
+        if am and "americain" not in l["options"] and self._proposer_une_fois(f"americain:{a['id']}"):
+            return f"Proposer {a['nom']} en américain (+{euros(am['prix'])})."
+        plat = any(c["id"] == "sauce" and c.get("comprise") for c in a["choix"]) or menu is not None
+        if plat and l["variante"] != "menu":
+            manque = []
+            frites = self._articles("frite")
+            boissons = self._articles("boisson")
+            if frites and not self._panier_contient("frite") and "frites" not in self.propositions:
+                manque.append(("frites", f"des frites ({self._idees(frites)})"))
+            if boissons and not self._panier_contient("boisson") and "boisson" not in self.propositions:
+                manque.append(("boisson", f"une boisson ({self._idees(boissons)})"))
+            if manque:
+                for sujet, _ in manque:
+                    self.propositions.append(sujet)
+                return "Proposer en une question " + " et ".join(t for _, t in manque) + "."
+        if normaliser(a["categorie"]).startswith("frite"):
+            sup = [x for x in self._articles("supplement", "sauce") if "sauce" in normaliser(x["nom"])]
+            if sup and self._proposer_une_fois("sauce_frites"):
+                return f"Proposer une sauce avec les frites ({sup[0]['nom']} {euros(sup[0]['variantes'][0]['prix'])})."
+        return None
+
+    def _proposer_avant_recap(self) -> str | None:
+        manque = []
+        boissons = self._articles("boisson")
+        desserts = self._articles("dessert")
+        if boissons and not self._panier_contient("boisson") and self._proposer_une_fois("boisson"):
+            manque.append(f"une boisson ({self._idees(boissons)})")
+        if desserts and not self._panier_contient("dessert") and self._proposer_une_fois("dessert"):
+            manque.append(f"un dessert ({self._idees(desserts)})")
+        return ("Proposer " + " et ".join(manque) + ".") if manque else None
 
     def _panier_court(self):
         res = self.panier.resume()

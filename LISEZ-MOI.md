@@ -101,7 +101,10 @@ de récupération (micro refusé, clé invalide, quota épuisé, modèle inacces
 ## 2. Phrase prête à dicter (vraie carte Chez Toto)
 
 **Tour 1 :**
-> « Bonjour, je vais prendre un Cheese Burger. Et aussi deux canettes. Vous pouvez me dire combien ça fait ? »
+> « Bonjour, je vais prendre un Cheese Burger sauce andalouse, pas en américain. Et aussi deux canettes. Vous pouvez me dire combien ça fait ? »
+
+Si vous ne dites pas la sauce, elle la demande (une sauce comprise). Si vous ne dites pas « pas en
+américain », elle le propose une fois (+1,80 €) : répondez « non merci ».
 
 Calcul : Cheese Burger 6,00 € (`Menu POC!D14`) + 2 × Canettes 1,50 € (`Menu POC!D54`)
 = **9 euros**. La commande reste en attente : l'assistante demande « Je valide la commande ? ».
@@ -109,22 +112,23 @@ Calcul : Cheese Burger 6,00 € (`Menu POC!D14`) + 2 × Canettes 1,50 € (`Menu
 **Pendant qu'elle lit le récapitulatif, coupez-la :**
 > « Attendez, finalement une seule canette, et ajoutez une grande frite. »
 
-Elle doit s'arrêter net, puis relire : 6,00 (D14) + 1,50 (D54) + Grande frite 4,50 (`Menu POC!D52`)
+Elle doit s'arrêter net. Elle peut proposer une sauce pour la frite (Sauce supplémentaire 0,50 €) :
+répondez « non merci ». Puis elle relit : 6,00 (D14) + 1,50 (D54) + Grande frite 4,50 (`Menu POC!D52`)
 = **12 euros**.
 
 **Puis :**
 > « Oui, c'est bon. »
 
 Elle annonce le **numéro de retrait** et **12 euros**, à payer au retrait. La vue cuisine montre
-un seul ticket : 1 × Cheese Burger, 1 × Canettes, 1 × Grande frite = **12,00 €**.
+un seul ticket : 1 × Cheese Burger (sauce Andalouse), 1 × Canettes, 1 × Grande frite = **12,00 €**.
 
 Autres commandes de référence, figées dans `references_excel.json` et vérifiées par les tests :
 
 | Réf. | À dicter | Calcul (cellules) | Total |
 |---|---|---|---|
-| R2 | « Un sandwich thon en américain, un sandwich poulet, une moyenne frite et une grande frite. » | (4,50 D3 + 1,80 E3) + 4,50 D4 + 3,00 D51 + 4,50 D52 | **18,30 €** |
-| R3 | « Deux menus enfant aux nuggets, un tacos deux viandes en américain et deux sauces supplémentaires. » | 2 × 6,00 D53 + (7,50 D32 + 1,80 E32) + 2 × 0,50 D70 | **22,30 €** |
-| R4 | « Un Toto+ Burger, un panini Nutella et trois bières sans alcool. » | 9,50 D23 + 3,00 D13 + 3 × 2,20 D55 | **19,10 €** |
+| R2 | « Un sandwich thon en américain sauce ketchup, un sandwich poulet sans sauce, une moyenne frite et une grande frite. » | (4,50 D3 + 1,80 E3) + 4,50 D4 + 3,00 D51 + 4,50 D52 | **18,30 €** |
+| R3 | « Deux menus enfant aux nuggets, un tacos deux viandes en américain sauce américaine et deux sauces supplémentaires andalouse. » | 2 × 6,00 D53 + (7,50 D32 + 1,80 E32) + 2 × 0,50 D70 | **22,30 €** |
+| R4 | « Un Toto+ Burger sauce poivre, un panini Nutella et trois bières sans alcool. » | 9,50 D23 + 3,00 D13 + 3 × 2,20 D55 | **19,10 €** |
 
 R2 contient deux sandwichs au même prix (Thon et Poulet, 4,50 €), à distinguer quand même, et
 deux tailles de frites. R3 vérifie qu'on ne refacture ni la frite ni le Caprisun du menu enfant.
@@ -196,6 +200,25 @@ Téléphone : Twilio ─▶ sip:proj_…@sip.api.openai.com ─▶ webhook realt
 
 ---
 
+### Vente additionnelle (décidée par le serveur)
+
+L'assistante est commerçante, sans être lourde : chaque sujet n'est proposé **qu'une fois par
+appel**, et jamais après un refus. Le serveur décide quoi proposer et le renvoie au modèle dans
+le champ `a_proposer` des outils ; le modèle ne fait que le dire. Prix toujours ceux de la carte,
+ajout seulement si le client accepte.
+
+| Moment | Proposition |
+|---|---|
+| Ajout d'un article qui existe « en menu » | « Je vous le fais en menu ? », avec l'écart de prix |
+| Ajout d'un sandwich, burger… qui a l'option américain | « En américain ? » (+1,80 €) |
+| Ajout d'un plat sans frites ni boisson dans le panier | « Avec ceci, des frites et une boisson ? » |
+| Ajout de frites | une sauce (Sauce supplémentaire 0,50 €) |
+| Avant le récapitulatif | une boisson s'il n'y en a pas, un dessert s'il n'y en a pas |
+
+Le dessert n'est proposé que si des desserts sont vendables. Dans « Menu POC », tous les desserts
+sont « À valider — carte noire » : il faut `MENU_ACCEPTER_A_VALIDER=1` (ou valider ces lignes dans
+l'Excel) pour que l'assistante propose Mars, Magnum, Kinder, Tarte Daim ou Brownies.
+
 ## 4. Règles d'import du classeur
 
 Feuille lue : **« Menu POC »**, la carte consolidée. « Carte rouge et blanche » et « Carte noire »
@@ -218,6 +241,21 @@ sont des sources : elles sont ignorées et signalées. `MENU_FEUILLE=…` permet
   jouet inclus, donc jamais refacturés.
 * **Variantes** (colonnes « Prix + frites », « Prix menu », « Viande seule ») : prises en charge
   si elles sont remplies. Quand un article a plusieurs versions, l'assistante fait préciser.
+* **Sauce comprise** (règle de comptoir, ajoutée après l'import ; l'Excel n'est pas modifié) :
+  pour les rubriques Sandwichs, Hamburgers, Tacos, Kebabs, Américains et Naans, l'assistante
+  demande toujours la sauce. Liste = noms de la rubrique « Sauces » (`Menu POC!C63:C69` : Ch’ti,
+  Oignon, Cocktail halal, Andalouse, Ketchup, Poivre, Américaine), ou « sans sauce ». Elle ne
+  change pas le prix. **Hypothèse à confirmer avec le restaurant** : l'Excel n'affiche aucun prix
+  par sauce, seulement « sauce supplémentaire : 0,50 € » ; on en déduit qu'une sauce est comprise.
+  Une deuxième sauce se facture avec « Sauce supplémentaire » (`D70`), dont on demande laquelle.
+  Paninis et Panini Nutella : pas de question de sauce. Réglable dans `.env` :
+  `SAUCE_CATEGORIES=Sandwichs,Hamburgers,…` (vide = jamais de question de sauce) et
+  `SAUCE_EXCLURE=nutella|chocolat` (articles exclus).
+* **Boisson du menu** : quand un article est pris « en menu » (colonne « Prix menu » remplie),
+  l'assistante demande la boisson parmi la rubrique « Boissons ». Dans « Menu POC », cette colonne
+  est vide pour tous les articles : il n'y a donc **pas de menu adulte à vendre** tant que le
+  restaurant ne l'a pas rempli (la carte noire montre des prix « menu » pour les burgers, mais
+  ce ne sont pas ceux de la carte consolidée). Le menu enfant garde son Caprisun inclus.
 * **Noms ambigus** : « Thon » existe en sandwich, panini et salade. Les noms affichés deviennent
   « Sandwich Thon » et « Panini Thon », mais le libellé exact de l'Excel est conservé.
 
@@ -227,8 +265,8 @@ sont des sources : elles sont ignorées et signalées. `MENU_FEUILLE=…` permet
 
 | Type | Commande | Résultat au 2 décembre 2026 |
 |---|---|---|
-| Tests automatisés, carte fictive + faux OpenAI | `python -m pytest -q test_poc.py` | **48 réussis** |
-| Contrôles du classeur réel | `python -m pytest -q test_menu_excel.py` | **19 réussis** |
+| Tests automatisés, carte fictive + faux OpenAI | `python -m pytest -q test_poc.py` | **52 réussis** |
+| Contrôles du classeur réel | `python -m pytest -q test_menu_excel.py` | **21 réussis** |
 | Test navigateur (Chromium, faux OpenAI, vraie page et vrai Excel) | `node outils/test_navigateur.mjs` (facultatif, Node + Playwright) | **réussi** |
 | Accès réel OpenAI avec la clé du projet | bouton « Vérifier la clé et les modèles » | les deux modèles sont accessibles ; la création de session WebRTC avec la configuration complète est acceptée (201, `Location` reçu) et le raccrochage répond 200 |
 | **Essai réel au micro** | section 1.5 | **à faire par Loïc** : l'environnement de développement bloque l'audio WebRTC (UDP) et les WebSockets, donc ni son ni canal de contrôle n'ont pu être testés en réel |

@@ -114,7 +114,7 @@ def test_option_americain_seulement_si_cellule_remplie(catalogue):
         p.ajouter("POC-012", 1, options=["americain"])  # E13 vide : Panini Nutella
     with pytest.raises(ErreurPanier):
         p.ajouter("POC-033", 1, options=["americain"])  # E34 vide : Kebab barquette
-    l = p.ajouter("POC-006", 1, options=["en américain"])
+    l = p.ajouter("POC-006", 1, options=["en américain"], choix="ketchup")
     assert l["prix_unitaire"] == 880
 
 
@@ -132,8 +132,8 @@ def test_menu_enfant_choix_et_inclus(catalogue):
 
 def test_meme_prix_articles_distincts(catalogue):
     p = Panier(catalogue)
-    a = p.ajouter("POC-002", 1)
-    b = p.ajouter("POC-003", 1)
+    a = p.ajouter("POC-002", 1, choix="Andalouse")
+    b = p.ajouter("POC-003", 1, choix="Andalouse")
     assert a["prix_unitaire"] == b["prix_unitaire"] == 450 and a["article_id"] != b["article_id"]
     assert len(p.lignes) == 2
 
@@ -141,8 +141,8 @@ def test_meme_prix_articles_distincts(catalogue):
 def test_ambiguite_nom_court(catalogue):
     p = Panier(catalogue)
     with pytest.raises(ErreurPanier, match="ambigu"):
-        p.ajouter("Thon", 1)
-    assert p.ajouter("Sandwich Thon", 1)["article_id"] == "POC-002"
+        p.ajouter("Thon", 1, choix="ketchup")
+    assert p.ajouter("Sandwich Thon", 1, choix="ketchup")["article_id"] == "POC-002"
 
 
 def test_lecture_seule_fichier_inchange(tmp_path):
@@ -228,7 +228,42 @@ def test_variantes_americains_si_lignes_a_valider_acceptees():
     p = Panier(cat)
     with pytest.raises(ErreurPanier, match="quelle version"):
         p.ajouter("POC-023", 1)  # Merguez : américain ou viande seule ?
-    a = p.ajouter("POC-023", 1, "standard")
-    b = p.ajouter("POC-023", 1, "viande_seule")
+    a = p.ajouter("POC-023", 1, "standard", choix="Andalouse")
+    b = p.ajouter("POC-023", 1, "viande_seule", choix="sans sauce")
     assert (a["prix_unitaire"], a["cellule_variante"]) == (500, "Menu POC!D24")
     assert (b["prix_unitaire"], b["cellule_variante"]) == (250, "Menu POC!I24")
+
+
+def test_sauce_comprise_carte_reelle(catalogue):
+    regles = catalogue["regles_comptoir"]
+    # noms lus dans la rubrique « Sauces » (Menu POC!C63:C69), sans prix individuel
+    assert regles["sauces"] == ["Ch’ti", "Oignon", "Cocktail halal", "Andalouse", "Ketchup", "Poivre", "Américaine"]
+    assert regles["articles_menu_boisson"] == []  # aucune colonne « Prix menu » remplie : pas de menu adulte
+    p = Panier(catalogue)
+    with pytest.raises(ErreurPanier, match="quelle sauce"):
+        p.ajouter("POC-013", 1)  # Cheese Burger
+    with pytest.raises(ErreurPanier, match="quelle sauce"):
+        p.ajouter("POC-034", 1)  # Kebab sandwich
+    assert p.ajouter("POC-013", 1, choix="ch'ti")["designation"] == "Cheese Burger (sauce Ch’ti)"
+    p.ajouter("POC-012", 1)  # Panini Nutella : pas de sauce
+    p.ajouter("POC-009", 1)  # paninis hors des catégories à sauce par défaut
+    p.ajouter("POC-051", 1)  # frites : sauce payante, proposée mais pas obligatoire
+    with pytest.raises(ErreurPanier, match="quelle sauce"):
+        p.ajouter("POC-069", 1)  # sauce supplémentaire : laquelle ?
+    s = p.ajouter("POC-069", 1, choix="Andalouse")
+    assert (s["prix_unitaire"], s["cellule_variante"]) == (50, "Menu POC!D70")
+    assert p.total() == 600 + 300 + 520 + 450 + 50
+
+
+def test_propositions_carte_reelle(catalogue):
+    import asyncio
+    from commande import MoteurCommande
+    m = MoteurCommande("appel-x", "navigateur", catalogue)
+    ajouter = lambda **a: asyncio.run(m.executer("ajouter_article", a))  # noqa: E731
+    r = ajouter(article_id="POC-002", quantite=1, choix={"sauce": "Andalouse"})
+    assert r["a_proposer"] == "Proposer Sandwich Thon en américain (+1,80 €)."
+    r = ajouter(article_id="POC-013", quantite=1, options=["americain"], choix={"sauce": "Ketchup"})
+    assert "frites (Moyenne frite 3,00 €, Grande frite 4,50 €)" in r["a_proposer"] and "boisson" in r["a_proposer"]
+    r = asyncio.run(m.executer("preparer_recapitulatif", {}))
+    # boisson déjà proposée ; desserts « À valider » donc non vendables par défaut : récapitulatif direct
+    assert r["texte_a_lire"].endswith("Total : 12 euros 30.")

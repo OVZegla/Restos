@@ -85,12 +85,12 @@ def test_formats_euros():
 # --------------------------------------------------------------------------- panier
 def test_panier_variantes_options_et_total(catalogue):
     p = Panier(catalogue)
-    p.ajouter("BURGER", 1, "menu", ["cheddar"])
+    p.ajouter("BURGER", 1, "menu", ["cheddar"], {"sauce": "andalouse", "boisson": "canette cola"})
     p.ajouter("FRITE", 2, "grande")
     p.ajouter("CANETTE", 1, choix="cola")
     assert p.total() == (950 + 80) + 2 * 350 + 180
     r = p.resume()
-    assert r["lignes"][0]["designation"] == "Burger maison en menu + supplément cheddar"
+    assert r["lignes"][0]["designation"] == "Burger maison en menu + supplément cheddar (sauce andalouse, boisson : Canette cola)"
     # même article, même variante : les quantités s'additionnent
     p.ajouter("FRITE", 1, "grande")
     assert [l["quantite"] for l in p.lignes] == [1, 3, 1]
@@ -128,7 +128,7 @@ def test_panier_refus(catalogue):
 
 def test_inclus_pas_facture_deux_fois(catalogue):
     p = Panier(catalogue)
-    p.ajouter("MITRAILLETTE", 1, choix="poulet")
+    p.ajouter("MITRAILLETTE", 1, choix={"viande": "poulet", "sauce": "sans sauce"})
     with pytest.raises(ErreurPanier, match="inclut déjà"):
         p.ajouter("FRITE", 1, "petite")
     p.ajouter("FRITE", 1, "petite", en_plus_du_menu=True)  # le client la veut en plus
@@ -137,13 +137,90 @@ def test_inclus_pas_facture_deux_fois(catalogue):
 
 def test_modifier_retirer_option_et_quantite(catalogue):
     p = Panier(catalogue)
-    l = p.ajouter("BURGER", 2, "seul", ["bacon", "cheddar"])
+    l = p.ajouter("BURGER", 2, "seul", ["bacon", "cheddar"], "ketchup")
     p.modifier(l["ligne"], retirer_options=["bacon"])
     assert p.total() == 2 * (650 + 80)
     p.modifier(l["ligne"], quantite=1)
     assert p.total() == 650 + 80
     p.modifier(l["ligne"], quantite=0)
     assert p.lignes == []
+
+
+def test_sauce_comprise_et_boisson_du_menu(catalogue):
+    p = Panier(catalogue)
+    with pytest.raises(ErreurPanier, match="quelle sauce"):
+        p.ajouter("BURGER", 1, "seul")
+    with pytest.raises(ErreurPanier, match="quelle boisson"):
+        p.ajouter("BURGER", 1, "menu", choix="andalouse")
+    with pytest.raises(ErreurPanier, match="pas proposé"):
+        p.ajouter("BURGER", 1, "seul", choix={"sauce": "moutarde"})
+    l = p.ajouter("BURGER", 1, "seul", choix="Sauce Andalouse")  # la sauce comprise ne change pas le prix
+    assert l["choix"] == {"sauce": "andalouse"} and l["prix_unitaire"] == 650
+    m = p.ajouter("BURGER", 1, "menu", choix={"sauce": "sans sauce", "boisson": "eau plate 50 cl"})
+    assert m["designation"] == "Burger maison en menu (sans sauce, boisson : Eau plate 50 cl)"
+    # changer la sauce garde la boisson ; repasser « seul » retire la boisson du menu
+    assert p.modifier(m["ligne"], choix={"sauce": "ketchup"})["choix"] == {"sauce": "ketchup", "boisson": "Eau plate 50 cl"}
+    assert p.modifier(m["ligne"], variante="seul")["choix"] == {"sauce": "ketchup"}
+    # pas de sauce demandée pour les frites ni les boissons
+    p.ajouter("FRITE", 1, "petite")
+    p.ajouter("EAU", 1)
+    # « Vérifier une commande » chiffre sans exiger les choix (ils ne changent pas le prix)
+    assert chiffrer(catalogue, [{"article_id": "BURGER", "variante": "menu"}])["total"] == 950
+
+
+def test_regles_sauce_desactivables(dossier_fictif):
+    c = Carte(dossier_fictif, env={"SAUCE_CATEGORIES": ""})
+    cat = c.charger(forcer=True)
+    assert cat["regles_comptoir"]["articles_avec_sauce"] == []
+    Panier(cat).ajouter("BURGER", 1, "seul")
+
+
+def test_propositions_commerciales_une_fois(catalogue, dossier_fictif):
+    async def scenario():
+        m = MoteurCommande("appel-v", "navigateur", catalogue, horloge=Horloge())
+        await _dire(m, "u1", "Un burger maison seul, sauce andalouse.")
+        s = await _outils(m, "r1", [("c1", "ajouter_article", {"article_id": "BURGER", "quantite": 1, "variante": "seul",
+                                                               "choix": {"sauce": "andalouse"}})])
+        prop = _res(s, "c1")["a_proposer"]
+        assert "en menu" in prop and "9 euros 50" in prop and "3 euros de plus" in prop
+        # deuxième burger seul : le menu n'est pas reproposé, mais frites + boisson oui
+        s = await _outils(m, "r2", [("c2", "ajouter_article", {"article_id": "BURGER", "quantite": 1, "variante": "seul",
+                                                               "choix": {"sauce": "ketchup"}})])
+        prop = _res(s, "c2")["a_proposer"]
+        assert "frites" in prop and "boisson" in prop and "menu" not in prop
+        # mitraillette : rien de plus à proposer (déjà proposé)
+        s = await _outils(m, "r3", [("c3", "ajouter_article", {"article_id": "MITRAILLETTE", "quantite": 1,
+                                                               "choix": {"viande": "steak", "sauce": "samourai"}})])
+        assert "a_proposer" not in _res(s, "c3")
+        # frites ajoutées : proposition de sauce (payante, article de la carte)
+        s = await _outils(m, "r4", [("c4", "ajouter_article", {"article_id": "FRITE", "quantite": 1, "variante": "grande",
+                                                               "en_plus_du_menu": True})])
+        assert "Sauce" in _res(s, "c4")["a_proposer"] and "0,50 €" in _res(s, "c4")["a_proposer"]
+        # récapitulatif : la boisson a déjà été proposée, pas de dessert disponible -> récapitulatif direct
+        s = await _outils(m, "r5", [("c5", "preparer_recapitulatif", {})])
+        assert _res(s, "c5")["texte_a_lire"].startswith("1 Burger maison seul (sauce andalouse)")
+
+    lancer(scenario())
+
+
+def test_proposition_avant_recapitulatif(catalogue, dossier_fictif):
+    async def scenario():
+        cat = json.loads(json.dumps(catalogue))
+        next(a for a in cat["articles"] if a["id"] == "GAUFRE")["disponible"] = True
+        m = MoteurCommande("appel-d", "navigateur", cat, horloge=Horloge())
+        await _dire(m, "u1", "Une petite frite, c'est tout.")
+        s = await _outils(m, "r1", [("c1", "ajouter_article", {"article_id": "FRITE", "quantite": 1, "variante": "petite"}),
+                                    ("c2", "preparer_recapitulatif", {})])
+        r = _res(s, "c2")
+        assert "texte_a_lire" not in r and "boisson" in r["a_proposer"] and "dessert" in r["a_proposer"]
+        assert "Gaufre au sucre 3,00 €" in r["a_proposer"]
+        assert _meta(s) is None and m.recap is None  # pas de récapitulatif à confirmer
+        await _dire(m, "u2", "Non merci.")
+        s = await _outils(m, "r2", [("c3", "preparer_recapitulatif", {})])
+        assert _res(s, "c3")["texte_a_lire"] == "1 Frite petite. Total : 2 euros 50."
+        assert _meta(s) == {"symps": f"recap-{m.panier.version}"}
+
+    lancer(scenario())
 
 
 def test_chiffrer_sans_etat(catalogue):
@@ -238,7 +315,7 @@ def test_scenario_complet_interruption_correction_confirmation(catalogue, dossie
         m = MoteurCommande("appel-1", "navigateur", catalogue, horloge=Horloge())
         # Tour 1 : deux articles en une phrase + demande du total
         await _dire(m, "u1", "Un burger maison et deux canettes cola. Combien ça fait ?")
-        s = await _outils(m, "r1", [("c1", "ajouter_article", {"article_id": "BURGER", "quantite": 1, "variante": "seul"}),
+        s = await _outils(m, "r1", [("c1", "ajouter_article", {"article_id": "BURGER", "quantite": 1, "variante": "seul", "choix": {"sauce": "andalouse"}}),
                                     ("c2", "ajouter_article", {"article_id": "CANETTE", "quantite": 2, "choix": "cola"}),
                                     ("c3", "preparer_recapitulatif", {})])
         assert _res(s, "c3")["texte_a_lire"].endswith("Total : 10 euros 10.")
