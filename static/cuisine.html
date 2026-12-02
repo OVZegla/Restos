@@ -4,21 +4,40 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Cuisine — tickets</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🧾</text></svg>">
 <link rel="stylesheet" href="/static/style.css">
 <style>
-  .tickets { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
-  .tk { background: #fff; border-radius: 10px; padding: 12px 14px; box-shadow: 0 1px 4px rgba(0,0,0,.12); border-top: 8px solid #e08a00; }
-  .tk.pret { border-top-color: #2c6e49; } .tk.retire { opacity: .45; border-top-color: #999; }
+  body { background: #17130f; color: #f5efe6; }
+  .entete-int { max-width: none; }
+  main { max-width: none; padding: 18px 20px; }
+  .horloge { font-size: .82rem; color: #bfb4a7; }
+  .tickets { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 14px; }
+  .tickets > p { color: #9a8f83; font-size: 1.1rem; }
+  .tk { background: #fffdf8; color: #221c17; border-radius: 16px; overflow: hidden; box-shadow: 0 10px 30px rgba(0,0,0,.35); display: flex; flex-direction: column; }
+  .tk::before { content: "À PRÉPARER"; display: block; background: #f2b705; color: #221c17; font-weight: 800; font-size: .75rem; letter-spacing: .12em; padding: 6px 14px; }
+  .tk.pret::before { content: "PRÊT — EN ATTENTE DU CLIENT"; background: #1f9d63; color: #fff; }
+  .tk.retire { opacity: .4; } .tk.retire::before { content: "RETIRÉ"; background: #8b8075; color: #fff; }
   .tk.nouveau { animation: flash 1s 3; }
-  @keyframes flash { 50% { background: #fff3cd; } }
-  .num { font-size: 2.2rem; font-weight: 800; }
-  .tk ul { padding-left: 18px; margin: 8px 0; font-size: 1.05rem; }
-  .tk .bas { display: flex; justify-content: space-between; align-items: center; font-weight: 700; }
+  @keyframes flash { 50% { box-shadow: 0 0 0 5px #f2b705, 0 10px 30px rgba(0,0,0,.35); } }
+  .tk > * { margin-left: 16px; margin-right: 16px; }
+  .num { font-size: 2.4rem; font-weight: 900; letter-spacing: -.03em; margin-top: 8px; }
+  .tk ul { list-style: none; padding: 10px 0; margin-top: 8px; margin-bottom: 8px; font-size: 1.12rem; border-top: 1px dashed #e3dace; border-bottom: 1px dashed #e3dace; flex: 1; }
+  .tk li { padding: 4px 0; font-weight: 600; }
+  .tk .bas { display: flex; justify-content: space-between; align-items: center; font-weight: 800; margin-bottom: 14px; font-size: 1.05rem; }
+  .tk .bas button { font: inherit; font-size: 1rem; font-weight: 800; border: 0; border-radius: 12px; padding: 10px 20px; cursor: pointer; background: #1f9d63; color: #fff; }
+  .tk.pret .bas button { background: #221c17; }
 </style>
 </head>
 <body>
-<header><h1>Cuisine — commandes à emporter (paiement au retrait)</h1>
-  <span class="petit" style="color:#ccc">Actualisation automatique toutes les 2 s — <span id="maj"></span></span></header>
+<header class="entete">
+  <div class="entete-int">
+    <div class="marque">
+      <span class="logo" aria-hidden="true">👨‍🍳</span>
+      <div><h1>Cuisine — commandes à emporter</h1><div class="sous-titre">Paiement au retrait</div></div>
+    </div>
+    <span class="horloge">Actualisation automatique toutes les 2 s — <span id="maj"></span></span>
+  </div>
+</header>
 <main><div id="tickets" class="tickets"><p>Aucun ticket aujourd'hui.</p></div></main>
 <script>
 "use strict";
