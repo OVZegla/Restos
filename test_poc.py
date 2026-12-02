@@ -710,6 +710,7 @@ def test_sip_webhook_signe_accept_transfert(dossier_fictif):
             refer = faux.actions("refer")
             assert refer and refer[0][2] == {"target_uri": "tel:+33612345678"}
             assert cuisine.tickets() == []
+            assert not faux.actions("hangup")  # transfert : pas de raccrochage automatique
             # la page locale ne passe pas par le port du webhook
             assert (await wh.get("/")).status in (404, 405)
         finally:
@@ -765,3 +766,47 @@ def test_parametres_sauce_et_boisson(catalogue):
     assert r["ok"] and m.panier.lignes[1]["designation"] == "Burger maison en menu (sauce ketchup, boisson : Canette orange)"
     r = lancer(m.executer("modifier_ligne", {"ligne": 2, "sauce": "andalouse"}))
     assert m.panier.lignes[1]["choix"] == {"sauce": "andalouse", "boisson": "Canette orange"}
+
+
+def test_telephone_raccroche_apres_au_revoir(dossier_fictif):
+    """Au téléphone, la ligne est libérée dès que l'au revoir est joué (minutes Twilio économisées)."""
+    async def scenario():
+        faux = FauxOpenAI()
+        client, app, sv = await _demarrer(dossier_fictif, faux, secret_webhook=SECRET)
+        wh = TestClient(TestServer(creer_app_webhook(app[CLE_GESTION])))
+        await wh.start_server()
+        try:
+            corps = json.dumps({"object": "event", "id": "evt_2", "type": "realtime.call.incoming",
+                                "data": {"call_id": "rtc_sip_2", "sip_headers": []}}).encode()
+            ts = str(int(time.time()))
+            ent = {"webhook-id": "wh_b", "webhook-timestamp": ts, "webhook-signature": _signer(SECRET, "wh_b", ts, corps),
+                   "Content-Type": "application/json"}
+            assert (await wh.post("/webhook", data=corps, headers=ent)).status == 200
+            await asyncio.sleep(0.3)
+            canal = faux.canaux["rtc_sip_2"]
+            await asyncio.wait_for(canal.connecte.wait(), 3)
+            await canal.attendre(lambda e: e.get("type") == "response.create")
+            await canal.client_dit("u1", "Une eau, c'est tout.")
+            await canal.appels_outils("r1", [("c1", "ajouter_article", {"article_id": "EAU", "quantite": 1}),
+                                             ("c2", "preparer_recapitulatif", {})])
+            rc = await canal.attendre(lambda e: e.get("type") == "response.create" and e.get("response"))
+            r1 = canal.sorties_outils()["c2"]
+            if "a_proposer" in r1:  # boisson déjà là ; pas de dessert disponible : récapitulatif direct
+                raise AssertionError(r1)
+            await canal.reponse_vocale("r2", "Une eau plate. Total : 1 euro 80. Je valide ?",
+                                       metadata=rc["response"]["metadata"])
+            await asyncio.sleep(0.2)
+            await canal.client_dit("u2", "Oui, c'est bon.")
+            await canal.appels_outils("r3", [("c3", "confirmer_commande", {})])
+            rc = await canal.attendre(lambda e: e.get("type") == "response.create" and
+                                      (e.get("response") or {}).get("metadata", {}).get("symps") == "final")
+            assert not faux.actions("hangup")
+            await canal.reponse_vocale("r4", "C'est noté, numéro 1, 1 euro 80 au retrait. Au revoir !",
+                                       metadata=rc["response"]["metadata"])
+            await asyncio.sleep(2.2)
+            assert len(faux.actions("hangup")) == 1 and len(cuisine.tickets()) == 1
+        finally:
+            await wh.close()
+            await _fermer(client, sv)
+
+    lancer(scenario())

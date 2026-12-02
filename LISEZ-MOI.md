@@ -221,6 +221,9 @@ Téléphone : Twilio ─▶ sip:proj_…@sip.api.openai.com ─▶ webhook realt
 * **Propositions** : décidées après tous les ajouts d'une même phrase (pas de « une boisson ? »
   si le client vient d'en demander une) ; « en américain » compte comme frites comprises.
   Accepter « en américain » modifie la ligne existante, sans nouvel article.
+* **Raccrochage automatique (téléphone)** : une fois la commande confirmée et l'au revoir joué en
+  entier, le serveur raccroche (la ligne Twilio n'est plus facturée pendant que le client traîne).
+  `RACCROCHER_APRES_CONFIRMATION=0` pour désactiver. Pas de raccrochage après un transfert.
 * **Concision** : une ou deux phrases par réponse, pas de phrase d'attente, salutation dite une
   seule fois, total annoncé seulement au récapitulatif ou sur demande. L'audio de sortie est le
   poste le plus cher (20 $/M jetons) : moins de mots, c'est moins cher et plus rapide.
@@ -251,6 +254,29 @@ ajout seulement si le client accepte.
 Le dessert n'est proposé que si des desserts sont vendables. Dans « Menu POC », tous les desserts
 sont « À valider — carte noire » : il faut `MENU_ACCEPTER_A_VALIDER=1` (ou valider ces lignes dans
 l'Excel) pour que l'assistante propose Mars, Magnum, Kinder, Tarte Daim ou Brownies.
+
+### Coût par appel et voix française (relevé le 2 décembre 2026)
+
+Tarifs OpenAI (page Pricing) : `gpt-realtime-2.1-mini` audio 10 $/M jetons en entrée, 20 $/M en
+sortie, 0,30 $/M en cache ; la version complète `gpt-realtime-2.1` coûte 32 / 64 $/M (environ
+3 fois plus). OpenAI compte 1 jeton par 100 ms de voix du client et 1 jeton par 50 ms de voix de
+l'assistante, soit environ **2,4 centimes de dollar par minute où l'assistante parle**. Le silence
+n'est pas facturé (la détection de parole l'écarte). Le coût réel de chaque appel s'affiche sur la
+page (« coût IA estimé ») et dans `python cuisine.py appels`.
+
+* **Le moins cher qui marche : `gpt-realtime-2.1-mini`** (réglage actuel), avec les voix Realtime
+  (marin, cedar, coral…). Aucune n'est une voix française native : choisissez à l'oreille.
+* **La meilleure voix française : GPT-Live (`gpt-live-1.1`)**, nouveau modèle d'OpenAI avec deux
+  voix françaises natives, `brise` (féminine) et `sillage` (masculine), refusées par l'API Realtime.
+  Il est facturé à la durée : 0,05 $/min actif, 0,02 $/min en veille, plus le modèle texte qui
+  exécute les outils. Probablement un peu plus cher que la mini pour une commande, et c'est une
+  autre API (sessions `v1/live`, délégation des outils au serveur), avec WebRTC et SIP. À évaluer
+  après la démo : ce n'est pas un simple changement de réglage.
+
+Économies déjà en place : modèle mini, réponses d'une ou deux phrases, pas de liste lue sans
+demande, salutation unique, propositions en phrases toutes faites, consigne identique pendant
+tout l'appel (mise en cache automatique), durée maximale de 5 minutes (`DUREE_MAX_APPEL_S`),
+raccrochage automatique au téléphone après l'au revoir.
 
 ## 4. Règles d'import du classeur
 

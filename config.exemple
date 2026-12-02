@@ -32,5 +32,7 @@ OPENAI_API_KEY=
 # DETECTION_TOUR=semantic_vad
 # MAX_APPELS_SIMULTANES=2
 # DUREE_MAX_APPEL_S=300
+# Téléphone : raccrocher automatiquement après l'au revoir d'une commande confirmée (1 = oui)
+# RACCROCHER_APRES_CONFIRMATION=1
 # PORT=8080
 # PORT_WEBHOOK=8081

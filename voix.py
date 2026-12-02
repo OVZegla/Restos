@@ -83,6 +83,7 @@ class Config:
     numero_equipe: str | None = None
     max_appels: int = 2
     duree_max_s: int = 300
+    raccrocher_apres_confirmation: bool = True
     base_api: str = "https://api.openai.com"
     tarifs: dict = field(default_factory=dict)
 
@@ -106,6 +107,7 @@ class Config:
             numero_equipe=numero or None,
             max_appels=int(env.get("MAX_APPELS_SIMULTANES") or 2),
             duree_max_s=int(env.get("DUREE_MAX_APPEL_S") or 300),
+            raccrocher_apres_confirmation=(env.get("RACCROCHER_APRES_CONFIRMATION") or "1").strip() not in ("0", "non", "false"),
             base_api=(env.get("OPENAI_BASE_URL") or "https://api.openai.com").rstrip("/"),
             tarifs=tarifs,
         )
@@ -253,6 +255,7 @@ class Appel:
         self.debut = time.monotonic()
         self._envoi = asyncio.Lock()
         self._transfert_fait = False
+        self._fin_programmee = False
 
     def etat(self) -> dict:
         e = self.moteur.etat_public()
@@ -330,6 +333,18 @@ class Appel:
         sorties = await self.moteur.recevoir(evt)
         for s in sorties:
             await self.envoyer(s)
+        # Téléphone : une fois l'au revoir (réponse « final ») entièrement joué, on raccroche
+        # (sinon la ligne reste ouverte et facturée tant que le client n'a pas raccroché).
+        if typ in ("output_audio_buffer.stopped", "response.done") and self.canal == "telephone" \
+                and self.g.cfg.raccrocher_apres_confirmation and self.moteur.etat == "confirme" \
+                and not self._fin_programmee:
+            rid = evt.get("response_id") or (evt.get("response") or {}).get("id")
+            r = self.moteur.reponses.get(rid) or {}
+            if r.get("role") == "final" and r.get("statut") == "completed" and (
+                    typ == "output_audio_buffer.stopped" or not self.moteur.buffer_audio_observe):
+                self._fin_programmee = True
+                asyncio.get_running_loop().call_later(1.5, lambda: asyncio.ensure_future(
+                    self.raccrocher("commande confirmée, au revoir joué")))
         if typ in ("output_audio_buffer.stopped", "response.done") and self.moteur.transfert_demande \
                 and not self._transfert_fait:
             if typ == "output_audio_buffer.stopped" or not self.moteur.buffer_audio_observe:
