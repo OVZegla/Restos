@@ -44,8 +44,10 @@ OUTILS = [
          "quantite": {"type": "integer", "minimum": 1, "maximum": 20},
          "variante": {"type": "string", "description": "id de variante si l'article en a plusieurs"},
          "options": {"type": "array", "items": {"type": "string"}, "description": "ids d'options/suppléments payants"},
+         "sauce": {"type": "string", "description": "sauce comprise (sandwichs, burgers, tacos…), ex. Ketchup, ou « sans sauce »"},
+         "boisson": {"type": "string", "description": "boisson d'un article pris en menu"},
          "choix": {"type": "object", "additionalProperties": {"type": "string"},
-                   "description": "choix sans supplément, par identifiant : {\"sauce\": \"Andalouse\"}, {\"boisson\": \"Canettes\"} pour un menu, {\"plat\": \"nuggets\"}"},
+                   "description": "autres choix sans supplément, ex. {\"plat\": \"nuggets\"} pour le menu enfant"},
          "en_plus_du_menu": {"type": "boolean", "description": "true seulement si le client veut cet article EN PLUS de ce qui est déjà inclus dans un menu"},
      }, "required": ["article_id", "quantite"]}},
     {"type": "function", "name": "modifier_ligne",
@@ -56,8 +58,10 @@ OUTILS = [
          "variante": {"type": "string"},
          "ajouter_options": {"type": "array", "items": {"type": "string"}},
          "retirer_options": {"type": "array", "items": {"type": "string"}},
+         "sauce": {"type": "string", "description": "sauce comprise (sandwichs, burgers, tacos…), ex. Ketchup, ou « sans sauce »"},
+         "boisson": {"type": "string", "description": "boisson d'un article pris en menu"},
          "choix": {"type": "object", "additionalProperties": {"type": "string"},
-                   "description": "choix sans supplément, par identifiant : {\"sauce\": \"Andalouse\"}, {\"boisson\": \"Canettes\"} pour un menu, {\"plat\": \"nuggets\"}"},
+                   "description": "autres choix sans supplément, ex. {\"plat\": \"nuggets\"} pour le menu enfant"},
      }, "required": ["ligne"]}},
     {"type": "function", "name": "retirer_ligne", "description": "Retire une ligne du panier.",
      "parameters": {"type": "object", "properties": {"ligne": {"type": "integer"}}, "required": ["ligne"]}},
@@ -135,11 +139,12 @@ def instructions(catalogue: dict, canal: str) -> str:
     regles = catalogue.get("regles_comptoir") or {}
     vente = []
     if regles.get("sauces"):
-        vente.append(f"- Articles marqués « sauce comprise à demander » : demande toujours la sauce avant de passer à la suite "
-                     f"(choix sauce : {', '.join(regles['sauces'])}, ou sans sauce). Une deuxième sauce se facture "
-                     "avec l'article Sauce supplémentaire de la carte, sur sa propre ligne avec son choix de sauce.")
+        vente.append(f"- Articles marqués « sauce comprise à demander » : passe la sauce dans le paramètre sauce "
+                     f"d'ajouter_article ({', '.join(regles['sauces'])}, ou sans sauce). Si le client l'a déjà dite, "
+                     "ne la redemande pas. Sinon demande juste « Quelle sauce ? », sans lire la liste sauf s'il la "
+                     "demande. Une deuxième sauce se facture avec l'article Sauce supplémentaire, sur sa propre ligne.")
     if regles.get("boissons") and regles.get("articles_menu_boisson"):
-        vente.append(f"- Article pris en menu : demande la boisson du menu (choix boisson : {', '.join(regles['boissons'])}).")
+        vente.append(f"- Article pris en menu : passe la boisson dans le paramètre boisson ({', '.join(regles['boissons'])}).")
     vente = "\n".join(vente)
     transfert = (
         "Au téléphone : propose de passer l'équipe ; si le client accepte, appelle transferer_equipe "
@@ -160,7 +165,9 @@ Voix et style
 
 Panier (le serveur décide des prix)
 - Utilise TOUJOURS les outils pour ajouter, modifier ou retirer. Ne dis jamais qu'un article est ajouté avant le succès de l'outil.
-- Le client peut demander plusieurs articles dans une phrase : un appel d'outil par article.
+- Le client peut demander plusieurs articles dans une phrase : un appel d'outil par article, avec tout ce qu'il a précisé (sauce, option américain, quantité).
+- Pour changer un article déjà dans le panier (« oui, en américain », autre sauce) : modifier_ligne sur sa ligne, jamais un nouvel ajout.
+- Si tu n'es pas sûre de ce que le client veut, fais-lui répéter plutôt que de deviner.
 - Si un nom correspond à plusieurs articles (ex. « thon » en sandwich, panini ou salade), demande lequel.
 - Si un outil renvoie une erreur, explique-la simplement et pose la question utile.
 - N'annonce jamais un total calculé de tête : utilise le total renvoyé par le serveur, et seulement si le client le demande ou au récapitulatif.
@@ -340,6 +347,7 @@ class MoteurCommande:
                       "texte_sortie": 0, "audio_sortie": 0, "transcription_s": 0.0, "reponses": 0}
         self.erreurs: list[str] = []
         self.propositions: list[str] = []  # sujets déjà proposés (une fois chacun par appel)
+        self._ajouts_tour: list = []
         self._transcrits: dict[str, asyncio.Event] = {}
         self.debut = horloge()
 
@@ -496,6 +504,8 @@ class MoteurCommande:
 
         sorties, executes = [], False
         role_suivant = None
+        self._ajouts_tour = []
+        resultats = []
         for item in resp.get("output") or []:
             if item.get("type") != "function_call":
                 continue
@@ -505,13 +515,23 @@ class MoteurCommande:
             if resp.get("status") != "completed":
                 res = {"ok": False, "erreur": "Non exécuté : le client a interrompu. Reprends à partir de sa dernière demande."}
             else:
-                res = await self.executer(item.get("name"), item.get("arguments") or "{}")
+                res = await self.executer(item.get("name"), item.get("arguments") or "{}", differer=True)
                 executes = True
                 if item.get("name") == "preparer_recapitulatif" and res.get("ok") and res.get("texte_a_lire"):
                     role_suivant = f"recap-{self.panier.version}"
                 elif item.get("name") == "confirmer_commande" and res.get("ok"):
                     role_suivant = "final"
             self.outils_traites[cid] = res
+            resultats.append((cid, res))
+        # Une seule proposition par réponse, décidée sur le panier APRÈS tous les ajouts de la phrase
+        # (« un burger et une canette » : on ne propose pas une boisson déjà demandée).
+        for l, r in self._ajouts_tour:
+            if any(x is l for x in self.panier.lignes):
+                prop = self._proposer_apres_ajout(l)
+                if prop:
+                    self._ajouter_proposition(self._ajouts_tour[-1][1], prop)
+                    break
+        for cid, res in resultats:
             sorties.append({"type": "conversation.item.create",
                             "item": {"type": "function_call_output", "call_id": cid,
                                      "output": json.dumps(res, ensure_ascii=False)}})
@@ -537,7 +557,29 @@ class MoteurCommande:
         self.usage["audio_sortie"] += do.get("audio_tokens", 0) or 0
 
     # ------------------------------------------------------------------ outils
-    async def executer(self, nom: str, arguments: str) -> dict:
+    @staticmethod
+    def _choix_args(args: dict):
+        ch = args.get("choix")
+        extra = {k: args[k] for k in ("sauce", "boisson") if isinstance(args.get(k), str) and args[k].strip()}
+        if not extra:
+            return ch
+        if isinstance(ch, dict):
+            return {**ch, **extra}
+        if isinstance(ch, str) and ch.strip():
+            return {"*": ch, **extra}
+        return extra
+
+    def _sauce_entendue(self, possibles: list[str]) -> str | None:
+        """Sauce citée par le client dans son dernier tour (une seule) : évite de la redemander."""
+        dernier = next((t["texte"] for t in reversed(self.tours) if t.get("texte")), None)
+        if not dernier:
+            return None
+        n = " " + re.sub(r"[^a-z0-9]+", " ", normaliser(dernier)) + " "
+        trouvees = {p for p in possibles
+                    if " " + re.sub(r"[^a-z0-9]+", " ", normaliser(p)).strip() + " " in n}
+        return trouvees.pop() if len(trouvees) == 1 else None
+
+    async def executer(self, nom: str, arguments: str, differer: bool = False) -> dict:
         try:
             args = json.loads(arguments) if isinstance(arguments, str) else dict(arguments or {})
             if not isinstance(args, dict):
@@ -551,14 +593,28 @@ class MoteurCommande:
             return {"ok": False, "erreur": "Appel terminé."}
         try:
             if nom == "ajouter_article":
-                l = self.panier.ajouter(args.get("article_id"), args.get("quantite", 1), args.get("variante"),
-                                        args.get("options"), args.get("choix"), bool(args.get("en_plus_du_menu")))
+                choix = self._choix_args(args)
+                ajout = lambda ch: self.panier.ajouter(  # noqa: E731
+                    args.get("article_id"), args.get("quantite", 1), args.get("variante"), args.get("options"), ch,
+                    bool(args.get("en_plus_du_menu")))
+                try:
+                    l = ajout(choix)
+                except ErreurPanier as e:
+                    sauce = (self._sauce_entendue(e.details.get("possibles") or [])
+                             if e.details.get("choix_manquant") == "sauce" and not isinstance(choix, str) else None)
+                    if not sauce:
+                        raise
+                    l = ajout({**(choix or {}), "sauce": sauce})
                 r = self._ok(f"Ajouté : {l['quantite']} {l['designation']} (ligne {l['ligne']}).")
-                self._ajouter_proposition(r, self._proposer_apres_ajout(l))
+                if differer:
+                    self._ajouts_tour.append((l, r))
+                else:
+                    self._ajouter_proposition(r, self._proposer_apres_ajout(l))
                 return r
             if nom == "modifier_ligne":
                 l = self.panier.modifier(args.get("ligne"), args.get("quantite"), args.get("variante"),
-                                         args.get("ajouter_options"), args.get("retirer_options"), args.get("choix"))
+                                         args.get("ajouter_options"), args.get("retirer_options"),
+                                         self._choix_args(args))
                 return self._ok("Ligne retirée." if l is None else
                                 f"Ligne {l['ligne']} : {l['quantite']} {l['designation']}.")
             if nom == "retirer_ligne":
@@ -601,6 +657,8 @@ class MoteurCommande:
         for l in self.panier.lignes:
             if any(normaliser(l["categorie"]).startswith(r) for r in racines):
                 return True
+            if "frite" in racines and "americain" in l["options"]:  # « américain » : frites dans le sandwich
+                return True
             if "boisson" in racines and l["choix"].get("boisson"):
                 return True
             for inc in l.get("inclus", []):  # menu enfant : frites et Caprisun compris
@@ -633,11 +691,12 @@ class MoteurCommande:
             return (f"Je vous le fais en menu ? C'est {montant_parle(ecart)} de plus.",
                     f"{a['nom']} en menu {euros(menu['prix'])} au lieu de {euros(l['prix_variante'])}"
                     + (f" ; {a['remarque']}" if a.get("remarque") else "")
-                    + ". Si oui : modifier_ligne avec variante menu, puis demander la boisson.")
+                    + f". Si oui : modifier_ligne ligne={l['ligne']}, variante=menu, puis demander la boisson.")
         am = next((o for o in a["options"] if o["id"] == "americain"), None)
         if am and "americain" not in l["options"] and self._proposer_une_fois(f"americain:{a['id']}"):
             return (f"Je vous le fais en américain ? C'est {montant_parle(am['prix'])} de plus.",
-                    f"Option americain de {a['nom']} : +{euros(am['prix'])}.")
+                    f"Option americain de {a['nom']} : +{euros(am['prix'])}. Si oui : modifier_ligne "
+                    f"ligne={l['ligne']}, ajouter_options=[\"americain\"] (ne pas rajouter d'article).")
         plat = any(c["id"] == "sauce" and c.get("comprise") for c in a["choix"]) or menu is not None
         if plat and l["variante"] != "menu":
             frites = self._articles("frite")
@@ -650,7 +709,7 @@ class MoteurCommande:
                 if b:
                     self.propositions.append("boisson")
                 phrase = ("Avec ceci, une frite et une boisson ?" if f and b else
-                          "Avec ceci, une petite frite ?" if f else "Et avec ceci, une boisson ?")
+                          "Avec ceci, une frite ?" if f else "Et avec ceci, une boisson ?")
                 details = " ; ".join(x for x in (self._idees(frites) if f else "", self._idees(boissons) if b else "") if x)
                 return phrase, details
         if normaliser(a["categorie"]).startswith("frite"):

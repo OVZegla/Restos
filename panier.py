@@ -77,6 +77,9 @@ class Panier:
             raise ErreurPanier(f"Demandez au client quelle version de {a['nom']} il veut.",
                                possibles=[f"{x['id']} ({x['libelle'] or 'prix de base'} {euros(x['prix'])})"
                                           for x in a["variantes"]])
+        elif "menu" in normaliser(variante) and not any("menu" in normaliser(x["id"]) for x in a["variantes"]):
+            raise ErreurPanier(f"Pas de formule menu pour {a['nom']} sur cette carte. Dites-le simplement et "
+                               "proposez une frite et une boisson à l'unité.")
         else:
             v = _trouver(a["variantes"], variante, "Variante")
         opts = []
@@ -96,10 +99,14 @@ class Panier:
             val = donnes.get(c["id"])
             if val is None:
                 if c.get("obligatoire") and self.exiger_choix:
-                    q = "quelle sauce (une sauce comprise)" if c["id"] == "sauce" else \
-                        "quelle boisson pour le menu" if c["id"] == "boisson" else "le choix"
-                    raise ErreurPanier(f"Pour {a['nom']}, demandez {q} : {', '.join(c['valeurs'])}.",
-                                       choix_manquant=c["id"], possibles=c["valeurs"])
+                    if c["id"] == "sauce":
+                        msg = (f"Pour {a['nom']}, demandez quelle sauce (une sauce comprise) : juste « Quelle sauce ? », "
+                               "sans lire la liste sauf si le client la demande. Puis rappelez avec sauce=…")
+                    elif c["id"] == "boisson":
+                        msg = f"Pour {a['nom']} en menu, demandez quelle boisson : {', '.join(c['valeurs'])}."
+                    else:
+                        msg = f"Pour {a['nom']}, demandez le choix : {', '.join(c['valeurs'])}."
+                    raise ErreurPanier(msg, choix_manquant=c["id"], possibles=c["valeurs"])
                 continue
             trouve = _valeur_choix(c, val)
             if trouve is None:
@@ -133,6 +140,13 @@ class Panier:
         r = {}
         for k, val in choix.items():
             if val in (None, ""):
+                continue
+            if k == "*":  # valeur sans nom de choix (ex. « poulet » pour la viande), à côté de sauce=…
+                libres = [c for c in applicables if c["id"] not in choix]
+                c = next((c for c in libres if _valeur_choix(c, val) is not None), libres[0] if libres else None)
+                if c is None:
+                    raise ErreurPanier(f"{a['nom']} ne propose pas de choix « {val} ».")
+                r[c["id"]] = val
                 continue
             c = next((c for c in a["choix"] if normaliser(k) in (normaliser(c["id"]), normaliser(c["libelle"]))), None)
             if c is None and len(applicables) == 1 and len(choix) == 1:

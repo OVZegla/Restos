@@ -753,3 +753,15 @@ def test_diagnostic_modeles(dossier_fictif):
             await _fermer(client, sv)
 
     lancer(scenario())
+
+
+def test_parametres_sauce_et_boisson(catalogue):
+    m = MoteurCommande("appel-p", "navigateur", catalogue)
+    r = lancer(m.executer("ajouter_article", {"article_id": "MITRAILLETTE", "quantite": 1, "choix": "poulet",
+                                              "sauce": "samouraï"}))
+    assert r["ok"] and m.panier.lignes[0]["choix"] == {"viande": "poulet", "sauce": "samouraï"}
+    r = lancer(m.executer("ajouter_article", {"article_id": "BURGER", "quantite": 1, "variante": "menu",
+                                              "sauce": "ketchup", "boisson": "canette orange"}))
+    assert r["ok"] and m.panier.lignes[1]["designation"] == "Burger maison en menu (sauce ketchup, boisson : Canette orange)"
+    r = lancer(m.executer("modifier_ligne", {"ligne": 2, "sauce": "andalouse"}))
+    assert m.panier.lignes[1]["choix"] == {"sauce": "andalouse", "boisson": "Canette orange"}

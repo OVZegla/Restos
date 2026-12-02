@@ -214,6 +214,13 @@ Téléphone : Twilio ─▶ sip:proj_…@sip.api.openai.com ─▶ webhook realt
   coral, shimmer, sage, alloy, ash, ballad, echo, verse). Le choix se fait avant l'appel et reste
   mémorisé dans le navigateur ; `VOIX=` dans `.env` change la voix par défaut (et celle du
   téléphone). Le ton (enjoué, accent de France, phrases courtes) est fixé par la consigne.
+* **Sauce** : elle demande juste « Quelle sauce ? » et ne cite la liste que si le client la
+  demande. Si le client a déjà dit la sauce (« un Toto burger ketchup ») et que le modèle oublie
+  de la transmettre, le serveur la reprend dans la transcription de la phrase (seulement s'il n'y
+  a qu'une sauce citée ; sinon elle demande).
+* **Propositions** : décidées après tous les ajouts d'une même phrase (pas de « une boisson ? »
+  si le client vient d'en demander une) ; « en américain » compte comme frites comprises.
+  Accepter « en américain » modifie la ligne existante, sans nouvel article.
 * **Concision** : une ou deux phrases par réponse, pas de phrase d'attente, salutation dite une
   seule fois, total annoncé seulement au récapitulatif ou sur demande. L'audio de sortie est le
   poste le plus cher (20 $/M jetons) : moins de mots, c'est moins cher et plus rapide.
