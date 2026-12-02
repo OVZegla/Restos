@@ -109,7 +109,7 @@ def test_panier_refus(catalogue):
         p.ajouter("SUSHI", 1)
     with pytest.raises(ErreurPanier, match="rupture"):
         p.ajouter("GAUFRE", 1)
-    with pytest.raises(ErreurPanier, match="variante"):
+    with pytest.raises(ErreurPanier, match="quelle version"):
         p.ajouter("FRITE", 1)  # taille obligatoire
     with pytest.raises(ErreurPanier, match="Quantité"):
         p.ajouter("EAU", 0)

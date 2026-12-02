@@ -1,7 +1,8 @@
 // Essai voix RÉEL de bout en bout (sans micro physique) :
 // Chromium remplace le micro par un flux WebAudio et y joue des phrases enregistrées (.wav),
 // le son part en WebRTC vers OpenAI Realtime via serveur.py, exactement comme un vrai micro.
-// Usage : node outils/essai_voix_reel.mjs <dossier_wav> <scenario>   (serveur.py doit tourner)
+// Usage : node outils/essai_voix_reel.mjs outils/phrases commande   (serveur.py doit tourner)
+// Les phrases de outils/phrases sont des voix de synthèse (OpenAI TTS), pas des enregistrements réels.
 // Scénarios : commande | abandon | hors_sujet
 import { createRequire } from "module";
 import fs from "fs";
@@ -10,7 +11,7 @@ const require = createRequire(import.meta.url);
 let pw;
 try { pw = require("playwright"); } catch { pw = require(process.env.PLAYWRIGHT_PATH || "/opt/node-tools/node_modules/playwright"); }
 
-const [dossier, scenario = "commande"] = process.argv.slice(2);
+const [dossier = "outils/phrases", scenario = "commande"] = process.argv.slice(2);
 const URL = process.env.URL_POC || "http://localhost:8080/";
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 

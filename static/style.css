@@ -29,6 +29,7 @@ table { width: 100%; border-collapse: collapse; font-size: .95rem; }
 th, td { text-align: left; padding: 4px 6px; border-bottom: 1px solid #eee; }
 td:nth-child(3), td:nth-child(4), th:nth-child(3), th:nth-child(4) { text-align: right; white-space: nowrap; }
 tfoot td { font-weight: 700; border-top: 2px solid #333; }
+tfoot td.montant { text-align: right; }
 .petit { font-size: .85rem; color: #555; }
 .journal { max-height: 320px; overflow-y: auto; font-size: .92rem; }
 .journal p { margin: 4px 0; padding: 4px 8px; border-radius: 6px; }

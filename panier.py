@@ -72,11 +72,10 @@ class Panier:
         if len(a["variantes"]) == 1 and variante in (None, "", a["variantes"][0]["id"]):
             v = a["variantes"][0]
         elif variante in (None, ""):
-            if any(x["id"] == "standard" for x in a["variantes"]):
-                v = next(x for x in a["variantes"] if x["id"] == "standard")
-            else:
-                raise ErreurPanier(f"Précisez la variante de {a['nom']}.",
-                                   possibles=[x["libelle"] for x in a["variantes"]])
+            # plusieurs variantes (taille, seul / menu, américain / viande seule) : faire préciser
+            raise ErreurPanier(f"Demandez au client quelle version de {a['nom']} il veut.",
+                               possibles=[f"{x['id']} ({x['libelle'] or 'prix de base'} {euros(x['prix'])})"
+                                          for x in a["variantes"]])
         else:
             v = _trouver(a["variantes"], variante, "Variante")
         opts = []

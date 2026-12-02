@@ -7,7 +7,7 @@ const $ = (id) => document.getElementById(id);
 const euros = (c) => (c < 0 ? "-" : "") + Math.floor(Math.abs(c) / 100) + "," + String(Math.abs(c) % 100).padStart(2, "0") + " €";
 
 let pc = null, dc = null, flux = null, audioEl = null, appelId = null, sondage = null, analyse = null;
-let dernierEtat = null, carteArticles = [], verifLignes = [], verifResultat = null;
+let dernierDc = 0, dernierEtat = null, carteArticles = [], verifLignes = [], verifResultat = null;
 
 const STATUTS = {
   repos: ["●", "Prêt. Cliquez sur « Tester au micro »."],
@@ -205,6 +205,7 @@ async function demarrer() {
 }
 
 function evenement(ev) {
+  dernierDc = Date.now();
   switch (ev.type) {
     case "input_audio_buffer.speech_started": statut("client_parle"); break;
     case "input_audio_buffer.speech_stopped": statut("reflexion"); break;
@@ -264,7 +265,9 @@ function afficherAppel(e) {
   $("appel-infos").textContent = `Durée ${Math.round(e.duree_s)} s / ${e.duree_max_s} s — coût IA estimé ${e.cout_usd.toFixed(4)} $ — ` +
     `délai fin de parole → début de réponse : ${lat}` + (e.recap ? ` — récapitulatif ${e.recap.complet ? "entendu en entier" : e.recap.interrompu ? "interrompu" : "en cours"}` : "") +
     (e.erreurs && e.erreurs.length ? " — " + e.erreurs.join(" ; ") : "");
-  if (["client_parle", "reflexion", "assistante_parle", "ecoute"].includes(e.statut) && !$("statut").className.includes(e.statut) && !dc) statut(e.statut);
+  // Indicateur : canal de données WebRTC en priorité, sinon état vu par le serveur.
+  if (pc && Date.now() - dernierDc > 1500 && STATUTS[e.statut] && !["termine", "erreur"].includes(e.statut)
+      && !$("statut").className.includes(e.statut)) statut(e.statut);
   majControle();
 }
 
@@ -282,6 +285,7 @@ async function raccrocher(deja) {
   nettoyer();
   $("btn-raccrocher").disabled = true;
   $("btn-micro").disabled = false;
+  if (!$("statut").className.includes("erreur")) statut("termine", "Micro fermé — fin de l'appel…");
   if (id && !deja) {
     const r = await api("/api/appels/" + encodeURIComponent(id) + "/raccrocher", { method: "POST" });
     if (r.etat) { dernierEtat = r.etat; afficherAppel(r.etat); }

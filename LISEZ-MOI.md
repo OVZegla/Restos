@@ -1,0 +1,345 @@
+# Assistant vocal restaurant — POC Symp's
+
+Prise de commande à emporter au micro (navigateur) ou au téléphone (Twilio → OpenAI SIP), avec
+panier, prix et ticket cuisine décidés **par le serveur Python** à partir du classeur Excel du restaurant.
+
+---
+
+## 1. Démarrage : l'Excel, la clé OpenAI, le micro
+
+### 1.1 Où déposer l'Excel
+
+Déposez le classeur `.xlsx` **dans le même dossier que `serveur.py`**, sous son nom actuel
+(ici `Menu_Chez_Toto.xlsx`, déjà présent).
+
+* Un seul `.xlsx` dans le dossier : il est pris automatiquement.
+* Plusieurs `.xlsx` : la page affiche une erreur rouge. Désignez celui du menu dans `.env`,
+  par exemple `MENU_XLSX=Menu_Chez_Toto.xlsx`.
+* Les fichiers temporaires d'Excel (`~$…xlsx`) sont ignorés. Le classeur peut rester ouvert
+  dans Excel : il est lu en lecture seule et n'est jamais modifié.
+* Aucun `.xlsx` : la démo tourne sur la carte d'essai `menu.json`, avec un bandeau jaune
+  **« Carte fictive »**.
+
+### 1.2 Reconnaître la carte active
+
+En haut de la page `http://localhost:8080` :
+
+| Bandeau | Signification |
+|---|---|
+| 🟩 `Carte active : Menu_Chez_Toto.xlsx — feuille « Menu POC » — 34 articles importés, 36 à vérifier — modifié le …` | La démo utilise uniquement les lignes validées de ce classeur. |
+| 🟨 `Carte fictive — Friterie de la Place …` | Aucun classeur trouvé : jeu d'essai. |
+| 🟥 `Carte indisponible : …` | Erreur de lecture (le message dit laquelle) : le test au micro est bloqué. |
+
+Le même résumé s'affiche dans la fenêtre de commande au démarrage. Le détail ligne par ligne
+(avec les cellules) s'obtient avec `python menu.py`.
+
+**Après un changement de prix** : enregistrez l'Excel, puis cliquez sur **« Recharger la carte »**,
+ou lancez `python menu.py` pour voir le nouveau rapport. Le serveur recharge aussi de lui-même
+au prochain appel. Un appel en cours garde les prix du début d'appel.
+
+### 1.3 Installation depuis un ordinateur propre
+
+Il faut Python 3.11 ou plus récent :
+* Windows : python.org, en cochant « Add python.exe to PATH », ou `winget install Python.Python.3.12` ;
+* macOS : python.org ou `brew install python@3.12`.
+
+**Windows (PowerShell ou Invite de commandes)**
+
+```bat
+git clone -b claude/symps-vocal-restaurant-poc-4grand https://github.com/OVZegla/Restos.git
+cd Restos
+py -m venv .venv
+.venv\Scripts\python -m pip install -r requirements.txt
+copy config.exemple .env
+notepad .env
+.venv\Scripts\python serveur.py
+```
+
+**macOS (Terminal)**
+
+```bash
+git clone -b claude/symps-vocal-restaurant-poc-4grand https://github.com/OVZegla/Restos.git
+cd Restos
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+cp config.exemple .env
+open -e .env
+.venv/bin/python serveur.py
+```
+
+Sans Git : sur GitHub, choisissez la branche puis « Code → Download ZIP », dézippez et
+ouvrez un terminal dans le dossier.
+
+### 1.4 La seule variable à remplir
+
+Dans `.env` (exclu de Git, jamais affiché ni journalisé) :
+
+```
+OPENAI_API_KEY=sk-...votre clé...
+```
+
+C'est tout pour le test au micro. Le téléphone (section 6) est facultatif. Sur Windows, si
+le Bloc-notes propose d'enregistrer sous `.env.txt`, choisissez « Type : Tous les fichiers ».
+
+### 1.5 Lancer le test au micro
+
+1. Lancez `python serveur.py` (ou `.venv\Scripts\python serveur.py`). Laissez la fenêtre ouverte.
+2. Ouvrez **http://localhost:8080** dans Chrome, Edge ou Firefox (`localhost`, pas une adresse IP).
+3. Facultatif : cliquez sur « Vérifier la clé et les modèles (gratuit) ». La réponse attendue est
+   `gpt-realtime-2.1-mini accessible, gpt-transcribe accessible`.
+4. Cliquez sur **🎙️ Tester au micro** et autorisez le micro. Un casque évite l'écho.
+5. L'assistante répond : « Bonjour, ici l'assistante IA de Chez Toto. Qu'est-ce que je vous prépare ? »
+6. Commandez librement. **⏹ Raccrocher** coupe le micro et la session OpenAI. **🧾 Voir les tickets**
+   ouvre la vue cuisine dans un autre onglet ; elle s'actualise seule.
+
+Le bandeau d'état indique en permanence : *Le micro écoute*, *Vous parlez*,
+*L'assistante parle (vous pouvez l'interrompre)*, *Connexion…* ou *Erreur*, avec une action
+de récupération (micro refusé, clé invalide, quota épuisé, modèle inaccessible, connexion perdue).
+
+---
+
+## 2. Phrase prête à dicter (vraie carte Chez Toto)
+
+**Tour 1 :**
+> « Bonjour, je vais prendre un Cheese Burger. Et aussi deux canettes. Vous pouvez me dire combien ça fait ? »
+
+Calcul : Cheese Burger 6,00 € (`Menu POC!D14`) + 2 × Canettes 1,50 € (`Menu POC!D54`)
+= **9 euros**. La commande reste en attente : l'assistante demande « Je valide la commande ? ».
+
+**Pendant qu'elle lit le récapitulatif, coupez-la :**
+> « Attendez, finalement une seule canette, et ajoutez une grande frite. »
+
+Elle doit s'arrêter net, puis relire : 6,00 (D14) + 1,50 (D54) + Grande frite 4,50 (`Menu POC!D52`)
+= **12 euros**.
+
+**Puis :**
+> « Oui, c'est bon. »
+
+Elle annonce le **numéro de retrait** et **12 euros**, à payer au retrait. La vue cuisine montre
+un seul ticket : 1 × Cheese Burger, 1 × Canettes, 1 × Grande frite = **12,00 €**.
+
+Autres commandes de référence, figées dans `references_excel.json` et vérifiées par les tests :
+
+| Réf. | À dicter | Calcul (cellules) | Total |
+|---|---|---|---|
+| R2 | « Un sandwich thon en américain, un sandwich poulet, une moyenne frite et une grande frite. » | (4,50 D3 + 1,80 E3) + 4,50 D4 + 3,00 D51 + 4,50 D52 | **18,30 €** |
+| R3 | « Deux menus enfant aux nuggets, un tacos deux viandes en américain et deux sauces supplémentaires. » | 2 × 6,00 D53 + (7,50 D32 + 1,80 E32) + 2 × 0,50 D70 | **22,30 €** |
+| R4 | « Un Toto+ Burger, un panini Nutella et trois bières sans alcool. » | 9,50 D23 + 3,00 D13 + 3 × 2,20 D55 | **19,10 €** |
+
+R2 contient deux sandwichs au même prix (Thon et Poulet, 4,50 €), à distinguer quand même, et
+deux tailles de frites. R3 vérifie qu'on ne refacture ni la frite ni le Caprisun du menu enfant.
+
+À essayer aussi :
+* **produit absent** (« des sushis ? ») ou **remise** (« 10 % ? ») : refus poli, panier intact ;
+* **allergie** (« le fish burger contient des arachides ? ») : aucune affirmation ; en mode
+  navigateur, elle explique que l'équipe est joignable sur la ligne téléphonique ;
+* **« un thon »** : elle demande sandwich ou panini (« celui-là » est toujours précisé) ;
+* **« un panini Nutella en américain »** : refusé, la cellule E13 est vide ;
+* **raccrocher avant de confirmer, puis rappeler** : aucun ticket, nouveau panier vide.
+
+### Vérifier une commande et contrôler le total
+
+Dans « Vérifier une commande (privé) », choisissez articles, variantes et quantités : la page
+affiche le détail, les cellules Excel et le **total attendu**. Ces choix restent sur l'écran ;
+ils ne remplissent pas le panier vocal, ne sont pas envoyés au modèle et ne créent pas de ticket.
+
+Après l'appel, « Contrôle après l'appel » met côte à côte :
+* **Attendu (Excel)**, d'après la vérification ci-dessus ;
+* **Entendu** : montant lu dans la transcription de la réponse vocale finale de l'assistante,
+  ou du dernier récapitulatif. Si la transcription est ambiguë, la page le dit et vous saisissez
+  ce que vous avez entendu ;
+* **Ticket cuisine** : montant réellement écrit dans SQLite.
+
+Tout écart est signalé en euros, ainsi que tout écart d'article, de variante, d'option ou de
+quantité, même à prix égal.
+
+---
+
+## 3. Comment ça marche
+
+```
+Navigateur ──offre SDP──▶ serveur.py ──multipart sdp+session──▶ POST /v1/realtime/calls (OpenAI)
+   ▲  audio WebRTC (micro/haut-parleurs)                    ◀── SDP answer + Location: …/rtc_xxx
+   └──────────────────────────────────────────────▶ gpt-realtime-2.1-mini (voix marin)
+serveur.py ──WebSocket wss://api.openai.com/v1/realtime?call_id=rtc_xxx──▶ outils, panier, ticket
+Téléphone : Twilio ─▶ sip:proj_…@sip.api.openai.com ─▶ webhook realtime.call.incoming ─▶ accept ─▶ même WebSocket
+```
+
+* **Un seul moteur** (`commande.py`) pour le navigateur et le téléphone. Le modèle n'appelle
+  que des outils : `ajouter_article`, `modifier_ligne`, `retirer_ligne`, `voir_panier`,
+  `preparer_recapitulatif`, `confirmer_commande`, `transferer_equipe`. Le serveur valide
+  produit, variante, option, choix, quantité et disponibilité, et calcule en centimes.
+* **Le navigateur n'a jamais la clé.** Il envoie seulement son offre SDP, puis un unique
+  `response.create` à l'ouverture de l'audio, pour que l'assistante parle en premier sans
+  perdre les premiers mots.
+* **Interruption** : en WebRTC et en SIP, OpenAI coupe et tronque l'audio non joué dès que le
+  client parle (VAD sémantique, `interrupt_response`). Le serveur note la coupure.
+* **Confirmation sans accident** : le ticket n'est écrit que si
+  1. le récapitulatif fourni par le serveur a été lu **jusqu'au bout** (`output_audio_buffer.stopped`, sans coupure) ;
+  2. le client a répondu dans un **nouveau tour** commencé après cette lecture ;
+  3. la transcription `gpt-transcribe` de ce tour est un **oui clair** (« oui, mais… » est une correction) ;
+  4. le panier n'a pas changé depuis.
+
+  Un appel ne peut produire qu'**un seul ticket** (contrainte SQLite). Les événements reçus deux
+  fois (même `event_id`, même `call_id` d'outil, même `webhook-id`) sont ignorés. Raccrocher
+  avant confirmation n'écrit rien.
+* **Limites** : 2 appels simultanés et 5 minutes par appel, réglables par
+  `MAX_APPELS_SIMULTANES` et `DUREE_MAX_APPEL_S`. Au-delà, l'appel est raccroché côté OpenAI.
+* **Modèles** : `gpt-realtime-2.1-mini`, voix `marin`, transcription `gpt-transcribe`. Si l'un
+  est inaccessible au projet, l'erreur exacte d'OpenAI s'affiche ; aucun autre modèle n'est essayé.
+* **Mesures par appel**, affichées sur la page et dans `python cuisine.py appels` :
+  * coût IA estimé : tarifs OpenAI relevés le 2 décembre 2026 — audio 10 $/M en entrée et
+    20 $/M en sortie, texte 0,60 $/M (0,06 $/M en cache) et 2,40 $/M, transcription
+    0,0045 $/min ; modifiables par `TARIF_*` ;
+  * délai entre la fin de parole détectée (`speech_stopped`) et le début de la réponse audio
+    (`output_audio_buffer.started`), vu côté serveur.
+
+---
+
+## 4. Règles d'import du classeur
+
+Feuille lue : **« Menu POC »**, la carte consolidée. « Carte rouge et blanche » et « Carte noire »
+sont des sources : elles sont ignorées et signalées. `MENU_FEUILLE=…` permet d'en choisir une autre.
+
+* **Lignes vendues** : statut « Lu sur la photo », vide ou « validé ». Les statuts « À valider »,
+  « à confirmer », « prix incertain », « illisible » ou « non visible » mettent la ligne en
+  **« à vérifier »**, visible dans la page et dans `python menu.py`. Résultat : 34 vendables,
+  36 à vérifier (plats, salades, desserts et américains de la carte noire, sauces sans prix,
+  gratiné). Pour la démo, `MENU_ACCEPTER_A_VALIDER=1` vend aussi les lignes « À valider »
+  dont le prix est lisible (61 articles), mais jamais celles au « prix incertain ».
+* **Prix** : nombres Excel, ou textes `4,50 €` / `4.50` / `3€50`, convertis en centimes. Une cellule
+  vide, illisible, nulle ou une formule sans valeur calculée envoie la ligne en « à vérifier ».
+  Aucun prix n'est mis à zéro par défaut.
+* **Traçabilité** : chaque prix garde sa feuille et sa cellule (`Menu POC!D14`), affichée dans
+  « Vérifier une commande » et enregistrée sur le ticket.
+* **« en américain »** : supplément = cellule E, contrôlé contre le « Prix en américain » (F = D + E).
+  Il n'est proposé que si E est rempli, donc pas pour le Panini Nutella ni pour le Kebab barquette.
+* **Menu enfant** : choix obligatoire Hamburger / nuggets / saucisse, avec frites, Caprisun et
+  jouet inclus, donc jamais refacturés.
+* **Variantes** (colonnes « Prix + frites », « Prix menu », « Viande seule ») : prises en charge
+  si elles sont remplies. Quand un article a plusieurs versions, l'assistante fait préciser.
+* **Noms ambigus** : « Thon » existe en sandwich, panini et salade. Les noms affichés deviennent
+  « Sandwich Thon » et « Panini Thon », mais le libellé exact de l'Excel est conservé.
+
+---
+
+## 5. Tests et résultats
+
+| Type | Commande | Résultat au 2 décembre 2026 |
+|---|---|---|
+| Tests automatisés, carte fictive + faux OpenAI | `python -m pytest -q test_poc.py` | **48 réussis** |
+| Contrôles du classeur réel | `python -m pytest -q test_menu_excel.py` | **19 réussis** |
+| Test navigateur (Chromium, faux OpenAI, vraie page et vrai Excel) | `node outils/test_navigateur.mjs` (facultatif, Node + Playwright) | **réussi** |
+| Accès réel OpenAI avec la clé du projet | bouton « Vérifier la clé et les modèles » | les deux modèles sont accessibles ; la création de session WebRTC avec la configuration complète est acceptée (201, `Location` reçu) et le raccrochage répond 200 |
+| **Essai réel au micro** | section 1.5 | **à faire par Loïc** : l'environnement de développement bloque l'audio WebRTC (UDP) et les WebSockets, donc ni son ni canal de contrôle n'ont pu être testés en réel |
+| **Appel téléphonique réel** | section 6 | **non fait** : pas de compte ni de numéro Twilio |
+
+Les tests automatisés couvrent :
+* le panier : variantes, options, choix, inclus, quantités, ruptures, refus ;
+* la confirmation : récapitulatif interrompu, « oui, mais… », oui dans le même tour,
+  transcription absente ;
+* les doublons d'événements et de webhooks, l'isolation de deux appels simultanés et la limite d'appels ;
+* la durée maximale, l'abandon sans ticket et le nouvel appel qui repart d'un panier vide ;
+* la signature du webhook, `accept` SIP et le transfert vers le numéro configuré uniquement ;
+* le démarrage sans Twilio, la page et la cuisine ;
+* l'absence de clé dans le navigateur et dans les journaux ;
+* le refus des requêtes arrivées par tunnel ou d'une autre origine ;
+* la traduction des erreurs (clé invalide, quota, modèle inaccessible) ;
+* l'extraction du montant entendu.
+
+Ils ne valident **pas** la voix. `outils/essai_voix_reel.mjs` joue des phrases enregistrées dans
+un vrai Chromium relié au vrai OpenAI. Il demande un réseau qui laisse passer WebRTC (UDP),
+comme celui de Loïc. Avec `serveur.py` lancé : `node outils/essai_voix_reel.mjs outils/phrases commande`
+(scénarios : `commande`, `abandon`, `hors_sujet` ; phrases en voix de synthèse OpenAI ; coût de
+quelques centimes ; il faut Node.js et `npm install playwright` puis `npx playwright install chromium`).
+
+### Valider l'audio en deux minutes (Loïc)
+
+1. `python serveur.py`, puis ouvrir http://localhost:8080 : bandeau vert, 34 articles.
+2. Cliquer « Vérifier la clé et les modèles » : les deux modèles sont accessibles.
+3. Avec un casque, cliquer « Tester au micro » : la salutation s'entend après quelques secondes.
+4. Dicter la phrase de la section 2. Le panier se remplit à l'écran, puis « 9 euros » s'entend.
+5. La couper pendant le récapitulatif : elle s'arrête et annonce « 12 euros ».
+6. « Oui, c'est bon » : numéro annoncé, et ticket de 12,00 € dans « Voir les tickets ».
+7. Regarder sous le panier le délai de réponse et le coût estimé de l'appel.
+
+---
+
+## 6. Téléphone : Twilio → OpenAI SIP (facultatif)
+
+Parcours : numéro français Twilio → Elastic SIP Trunk → OpenAI Realtime (SIP) → webhook vers
+ce serveur → même panier et même cuisine. **N'achetez rien pour la démo micro.**
+
+**Côté OpenAI** (platform.openai.com) :
+1. *Settings → Project → General* : notez l'ID du projet (`proj_…`).
+2. Exposez **uniquement le port du webhook (8081)** en HTTPS, par exemple
+   `cloudflared tunnel --url http://localhost:8081` ou `ngrok http 8081`.
+   URL du webhook : `https://VOTRE-TUNNEL/webhook`.
+3. *Settings → Project → Webhooks → Create* : collez cette URL et abonnez l'événement
+   **`realtime.call.incoming`**. Copiez le **secret de signature** (`whsec_…`) dans `.env` :
+   `OPENAI_WEBHOOK_SECRET=whsec_…`.
+4. Facultatif : `NUMERO_EQUIPE=+33…`. C'est le seul numéro vers lequel l'assistante transfère
+   (allergie, demande d'un humain). Sans lui, aucun transfert n'est promis.
+5. Redémarrez `serveur.py`. Le bandeau indique `Téléphone (SIP) : webhook actif sur le port 8081`.
+   Sans secret, le webhook répond 503 et le mode micro marche normalement.
+
+**Côté Twilio** (console.twilio.com) :
+6. Numéro français : *Phone Numbers → Buy a number*, pays France. Twilio exige un dossier
+   réglementaire (identité et adresse selon le type de numéro, voir « Twilio Regulatory
+   Guidelines — France »). À faire par le restaurant.
+7. *Elastic SIP Trunking → Trunks → Create new SIP Trunk*.
+8. *Origination → Add new Origination URI* :
+   `sip:proj_VOTRE_ID@sip.api.openai.com;transport=tls` (ou `sip-eu.api.openai.com` pour une
+   résidence des données en Europe), Priority 10, Weight 10.
+9. *General* : activez **Call Transfers**, plus **PSTN transfer** si `NUMERO_EQUIPE` est un numéro
+   de téléphone. *Secure Trunking* (TLS/SRTP) est recommandé.
+10. *Numbers* : ajoutez le numéro français au trunk.
+11. Appelez le numéro : l'assistante répond, et le ticket arrive dans la même vue cuisine,
+    marqué « téléphone » avec le numéro de l'appelant.
+
+La page `:8080`, la cuisine et la création de sessions payantes restent privées : le tunnel
+ne voit que `:8081/webhook`. Même pointée par erreur sur 8080, la page refuse les requêtes venues
+d'un tunnel (403). Périmètre : un établissement, commandes à emporter, paiement au retrait.
+
+**Reste à faire pour un vrai appel** : compte Twilio, dossier réglementaire et numéro français,
+trunk configuré (étapes 7 à 10), tunnel HTTPS, webhook OpenAI et `OPENAI_WEBHOOK_SECRET`.
+
+---
+
+## 7. Fichiers et commandes
+
+| Fichier | Rôle |
+|---|---|
+| `serveur.py` | serveur aiohttp : page `:8080`, API locale, webhook `:8081` |
+| `voix.py` | sessions OpenAI Realtime (WebRTC, SIP), canal de contrôle, erreurs, signature du webhook |
+| `commande.py` | moteur commun : outils, consigne vocale, règles de confirmation, coûts, montant entendu |
+| `panier.py` | règles du panier, calcul en centimes |
+| `menu.py` | lecture du classeur (ou de `menu.json`), rapport d'import |
+| `cuisine.py` | tickets et journal d'appels SQLite (`commandes.db`) |
+| `static/` | page de test, vue cuisine |
+| `test_poc.py`, `test_menu_excel.py`, `references_excel.json` | tests |
+| `outils/` | faux OpenAI, test navigateur, essai voix réel |
+
+```
+python serveur.py                     démarre (http://localhost:8080)
+python menu.py                        rapport d'import de la carte (après un changement de prix)
+python cuisine.py                     tickets du jour
+python cuisine.py appels              derniers appels : durée, coût estimé, latence, ticket
+python cuisine.py pret 3              ticket n°3 « prêt »
+python cuisine.py reinitialiser --oui vide tickets et appels (avant une démo)
+python -m pytest -q                   tous les tests
+```
+
+## 8. Dépannage
+
+| Symptôme | Action |
+|---|---|
+| « Micro refusé » | cadenas de la barre d'adresse → autoriser le micro pour localhost → « Réessayer » |
+| « Clé API refusée » | corriger `OPENAI_API_KEY` dans `.env`, redémarrer |
+| « Quota OpenAI épuisé » | platform.openai.com → Settings → Billing : ajouter du crédit |
+| « Modèle ou accès refusé » | Settings → Project → Limits : autoriser `gpt-realtime-2.1-mini` et `gpt-transcribe` |
+| « Connexion audio perdue » | vérifier Internet ; le panier non confirmé est abandonné ; relancer |
+| Pas de son | vérifier la sortie audio du système ; utiliser Chrome ou Edge |
+| L'assistante s'entend elle-même | utiliser un casque |
+| « Plusieurs classeurs trouvés » | `MENU_XLSX=nom.xlsx` dans `.env` |
+| Port occupé | `PORT=8090` dans `.env` |

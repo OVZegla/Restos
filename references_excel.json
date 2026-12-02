@@ -1,0 +1,65 @@
+{
+  "classeur": "Menu_Chez_Toto.xlsx",
+  "sha256": "4800b0c0abb17f0b4135fb2f4d773cae160c38d502fa224c63d17d93f441607e",
+  "releve_le": "2026-12-02",
+  "note": "Prix relevés à la main dans les cellules sources (feuille « Menu POC »), calcul fait indépendamment du moteur de panier. Si le classeur change, test_menu_excel.py signale les références à revérifier.",
+  "references": [
+    {
+      "nom": "R1 — scénario au micro, tour 1",
+      "phrase": "Je vais prendre un Cheese Burger. Et aussi deux canettes. Vous pouvez me dire combien ça fait ?",
+      "lignes": [
+        {"article_id": "POC-013", "libelle": "Cheese Burger", "quantite": 1, "cellules": {"Menu POC!D14": 6.0}},
+        {"article_id": "POC-053", "libelle": "Canettes", "quantite": 2, "cellules": {"Menu POC!D54": 1.5}}
+      ],
+      "calcul": "1 × 6,00 (D14) + 2 × 1,50 (D54) = 6,00 + 3,00",
+      "total_centimes": 900
+    },
+    {
+      "nom": "R1b — après « finalement une seule canette, et ajoutez une grande frite »",
+      "phrase": "Attendez, finalement une seule canette, et ajoutez une grande frite.",
+      "lignes": [
+        {"article_id": "POC-013", "libelle": "Cheese Burger", "quantite": 1, "cellules": {"Menu POC!D14": 6.0}},
+        {"article_id": "POC-053", "libelle": "Canettes", "quantite": 1, "cellules": {"Menu POC!D54": 1.5}},
+        {"article_id": "POC-051", "libelle": "Grande frite", "quantite": 1, "cellules": {"Menu POC!D52": 4.5}}
+      ],
+      "calcul": "6,00 (D14) + 1,50 (D54) + 4,50 (D52)",
+      "total_centimes": 1200
+    },
+    {
+      "nom": "R2 — supplément américain, deux sandwichs au même prix, deux tailles de frites",
+      "phrase": "Un sandwich thon en américain, un sandwich poulet, une moyenne frite et une grande frite.",
+      "lignes": [
+        {"article_id": "POC-002", "libelle": "Thon", "quantite": 1, "options": ["americain"],
+         "cellules": {"Menu POC!D3": 4.5, "Menu POC!E3": 1.8}},
+        {"article_id": "POC-003", "libelle": "Poulet", "quantite": 1, "cellules": {"Menu POC!D4": 4.5}},
+        {"article_id": "POC-050", "libelle": "Moyenne frite", "quantite": 1, "cellules": {"Menu POC!D51": 3.0}},
+        {"article_id": "POC-051", "libelle": "Grande frite", "quantite": 1, "cellules": {"Menu POC!D52": 4.5}}
+      ],
+      "calcul": "(4,50 D3 + 1,80 E3) + 4,50 (D4) + 3,00 (D51) + 4,50 (D52) = 6,30 + 4,50 + 3,00 + 4,50",
+      "total_centimes": 1830
+    },
+    {
+      "nom": "R3 — menus enfant (choix, inclus non refacturés), tacos en américain, sauces",
+      "phrase": "Deux menus enfant aux nuggets, un tacos deux viandes en américain et deux sauces supplémentaires.",
+      "lignes": [
+        {"article_id": "POC-052", "libelle": "Menu enfant", "quantite": 2, "choix": "nuggets", "cellules": {"Menu POC!D53": 6.0}},
+        {"article_id": "POC-031", "libelle": "Tacos 2 viandes", "quantite": 1, "options": ["americain"],
+         "cellules": {"Menu POC!D32": 7.5, "Menu POC!E32": 1.8}},
+        {"article_id": "POC-069", "libelle": "Sauce supplémentaire", "quantite": 2, "cellules": {"Menu POC!D70": 0.5}}
+      ],
+      "calcul": "2 × 6,00 (D53) + (7,50 D32 + 1,80 E32) + 2 × 0,50 (D70) = 12,00 + 9,30 + 1,00",
+      "total_centimes": 2230
+    },
+    {
+      "nom": "R4 — trois catégories, quantité 3",
+      "phrase": "Un Toto+ Burger, un panini Nutella et trois bières sans alcool.",
+      "lignes": [
+        {"article_id": "POC-022", "libelle": "Toto+ Burger", "quantite": 1, "cellules": {"Menu POC!D23": 9.5}},
+        {"article_id": "POC-012", "libelle": "Panini Nutella", "quantite": 1, "cellules": {"Menu POC!D13": 3.0}},
+        {"article_id": "POC-054", "libelle": "Bière sans alcool", "quantite": 3, "cellules": {"Menu POC!D55": 2.2}}
+      ],
+      "calcul": "9,50 (D23) + 3,00 (D13) + 3 × 2,20 (D55) = 9,50 + 3,00 + 6,60",
+      "total_centimes": 1910
+    }
+  ]
+}
