@@ -403,6 +403,21 @@ trunk configuré (étapes 7 à 10), tunnel HTTPS, webhook OpenAI et `OPENAI_WEBH
 
 ---
 
+### Coût de la ligne et alternatives à Twilio (relevé le 2 décembre 2026, à revérifier)
+
+| Opérateur | Numéro français | Appel entrant | Compatible OpenAI SIP |
+|---|---|---|---|
+| Twilio Elastic SIP Trunking | 1,35 $/mois (+ dossier identité/adresse) | 0,006 $/min | oui, tutoriel officiel Twilio et OpenAI |
+| Telnyx | à partir de 1 $/mois | tarif France non publié (« à partir de » 0,0032 $/min aux États-Unis) | oui, guide Telnyx pour GPT-Live (TLS + SRTP obligatoire) |
+| OVH SIP Trunk | 4 € HT/mois + 9,99 € HT de mise en service | à la consommation | non vérifié (SRTP non confirmé) |
+| Zadarma | non relevé | non relevé | annonce TLS et SRTP, non testé avec OpenAI |
+
+Ordre de grandeur pour 100 commandes de 2 minutes par mois avec Twilio : 1,35 $ + 200 min × 0,006 $
+≈ **2,55 $/mois**, contre environ 4 à 5 $ d'IA. La ligne n'est donc pas le gros poste ; changer
+d'opérateur ferait gagner environ 1 $ par mois, au prix d'une configuration moins documentée.
+Le renvoi de la ligne du restaurant vers ce numéro est facturé par l'opérateur du restaurant
+(souvent inclus vers un fixe français) : à vérifier sur son forfait, sans modifier la ligne pour le POC.
+
 ## 7. Fichiers et commandes
 
 | Fichier | Rôle |
