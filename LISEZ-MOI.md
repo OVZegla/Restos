@@ -26,7 +26,7 @@ En haut de la page `http://localhost:8080` :
 
 | Bandeau | Signification |
 |---|---|
-| 🟩 `Carte active : Menu_Chez_Toto.xlsx — feuille « Menu POC » — 34 articles importés, 36 à vérifier — modifié le …` | La démo utilise uniquement les lignes validées de ce classeur. |
+| 🟩 `Carte active : Menu_Chez_Toto.xlsx — feuille « Menu POC » — 39 articles importés, 31 à vérifier — modifié le …` | La démo utilise uniquement les lignes validées de ce classeur. |
 | 🟨 `Carte fictive — Friterie de la Place …` | Aucun classeur trouvé : jeu d'essai. |
 | 🟥 `Carte indisponible : …` | Erreur de lecture (le message dit laquelle) : le test au micro est bloqué. |
 
@@ -171,6 +171,13 @@ Téléphone : Twilio ─▶ sip:proj_…@sip.api.openai.com ─▶ webhook realt
   Un appel ne peut produire qu'**un seul ticket** (contrainte SQLite). Les événements reçus deux
   fois (même `event_id`, même `call_id` d'outil, même `webhook-id`) sont ignorés. Raccrocher
   avant la fin n'écrit rien.
+* **Trolls** : insulte, provocation, politique ou sujet sans rapport → outil `hors_sujet`, réponse
+  fixe et courte (« On reste poli, s'il vous plaît. Qu'est-ce que je vous prépare ? » ou « Je suis là
+  pour les commandes. »), sans débat. À la 2ᵉ insulte (ou au 4ᵉ hors-sujet), « Je vais raccrocher.
+  Bonne journée ! » puis l'appel est coupé, au téléphone comme dans la page de test.
+* **Détail d'une rubrique** : listes courtes préparées par le serveur, sans répéter le nom de la
+  rubrique ni inventer d'article (« cheese, bacon, chèvre, raclette… » au lieu de « Cheese Burger,
+  Bacon Burger… »).
 * **Bruit** : si un « tour de parole » ne contient aucun mot (souffle, bruit de fond), la réponse
   qu'il a déclenchée est coupée : l'assistante ne répète pas sa question pour rien.
 * **Limites** : 2 appels simultanés et 5 minutes par appel, réglables par
@@ -220,9 +227,10 @@ dire (`dire`), quoi faire si le client accepte (`si_oui`), et les phrases suivan
 | 3 | « Avec ceci, une boisson ? » ou « Avec ceci, je vous propose une boisson ou un dessert ? » s'il n'y en a pas déjà |
 | 4 | « Avec ceci ? » ; si le client a fini → phrase de fin |
 
-Le dessert n'est proposé que si des desserts sont vendables. Dans « Menu POC », tous les desserts
-sont « À valider — carte noire » : il faut `MENU_ACCEPTER_A_VALIDER=1` (ou valider ces lignes dans
-l'Excel) pour que l'assistante propose Mars, Magnum, Kinder, Tarte Daim ou Brownies.
+Le dessert n'est proposé que si des desserts sont vendables. Dans « Menu POC », les desserts sont
+« À valider — carte noire » ; ils sont vendus quand même par défaut (`MENU_VENDRE_A_VALIDER=Desserts`)
+pour que l'assistante propose Mars, Magnum, Kinder, Tarte Daim ou Brownies. **Vérifiez leurs prix
+dans l'Excel** (1,00 € à 2,00 €) avant d'ouvrir au public.
 
 ### Coût par appel et voix française (relevé le 2 décembre 2026)
 
@@ -254,9 +262,11 @@ sont des sources : elles sont ignorées et signalées. `MENU_FEUILLE=…` permet
 
 * **Lignes vendues** : statut « Lu sur la photo », vide ou « validé ». Les statuts « À valider »,
   « à confirmer », « prix incertain », « illisible » ou « non visible » mettent la ligne en
-  **« à vérifier »**, visible dans la page et dans `python menu.py`. Résultat : 34 vendables,
-  36 à vérifier (plats, salades, desserts et américains de la carte noire, sauces sans prix,
-  gratiné). Pour la démo, `MENU_ACCEPTER_A_VALIDER=1` vend aussi les lignes « À valider »
+  **« à vérifier »**, visible dans la page et dans `python menu.py`. Résultat : 39 vendables,
+  31 à vérifier (plats, salades et américains de la carte noire, Tiramisu au prix incertain,
+  sauces sans prix, gratiné). Exception voulue : les **desserts** « À valider » au prix lisible
+  sont vendus par défaut, pour que l'assistante puisse en proposer (`MENU_VENDRE_A_VALIDER=Desserts` ;
+  mettez `MENU_VENDRE_A_VALIDER=` vide pour revenir aux seules lignes validées). Pour la démo, `MENU_ACCEPTER_A_VALIDER=1` vend aussi les lignes « À valider »
   dont le prix est lisible (61 articles), mais jamais celles au « prix incertain ».
 * **Prix** : nombres Excel, ou textes `4,50 €` / `4.50` / `3€50`, convertis en centimes. Une cellule
   vide, illisible, nulle ou une formule sans valeur calculée envoie la ligne en « à vérifier ».
@@ -323,7 +333,7 @@ quelques centimes ; il faut Node.js et `npm install playwright` puis `npx playwr
 
 ### Valider l'audio en deux minutes (Loïc)
 
-1. `python serveur.py`, puis ouvrir http://localhost:8080 : bandeau vert, 34 articles.
+1. `python serveur.py`, puis ouvrir http://localhost:8080 : bandeau vert, 39 articles.
 2. Cliquer « Vérifier la clé et les modèles » : les deux modèles sont accessibles.
 3. Avec un casque, cliquer « Tester au micro » : la salutation s'entend après quelques secondes.
 4. Suivre la conversation de la section 2. Le panier se remplit à l'écran.

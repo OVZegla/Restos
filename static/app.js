@@ -284,7 +284,11 @@ function afficherAppel(e) {
   const lat = e.latence_mediane_ms != null ? `${e.latence_mediane_ms} ms (médiane sur ${e.latences_ms.length})` : "—";
   $("appel-infos").textContent = `Durée ${Math.round(e.duree_s)} s / ${e.duree_max_s} s — coût IA estimé ${e.cout_usd.toFixed(4)} $ — ` +
     `délai fin de parole → début de réponse : ${lat}` + (e.recap ? ` — récapitulatif ${e.recap.complet ? "entendu en entier" : e.recap.interrompu ? "interrompu" : "en cours"}` : "") +
-    (e.erreurs && e.erreurs.length ? " — " + e.erreurs.join(" ; ") : "");
+    (e.erreurs && e.erreurs.length ? " — " + e.erreurs.join(" ; ") : "") +
+    (e.cout_detail && e.usage && e.usage.reponses ? `\nDétail du coût (${e.usage.reponses} réponses de l'IA) : ` + [
+      ["voix de l'assistante", e.cout_detail.voix_assistante], ["voix du client", e.cout_detail.voix_client_nouvelle],
+      ["voix relue (cache)", e.cout_detail.voix_relue_en_cache], ["consignes et texte", e.cout_detail.consignes_et_texte],
+      ["transcription", e.cout_detail.transcription]].map(([n, v]) => `${n} ${v.toFixed(4)} $`).join(" · ") : "");
   // Indicateur : canal de données WebRTC en priorité, sinon état vu par le serveur.
   if (pc && Date.now() - dernierDc > 1500 && STATUTS[e.statut] && !["termine", "erreur"].includes(e.statut)
       && !$("statut").className.includes(e.statut)) statut(e.statut);

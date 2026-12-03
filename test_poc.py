@@ -830,3 +830,41 @@ def test_telephone_raccroche_apres_au_revoir(dossier_fictif):
             await _fermer(client, sv)
 
     lancer(scenario())
+
+
+def test_trolls_raccroches_au_telephone(dossier_fictif):
+    """Deux insultes : réponse courte, puis l'appel est raccroché (plus de minutes ni de jetons gaspillés)."""
+    async def scenario():
+        faux = FauxOpenAI()
+        client, app, sv = await _demarrer(dossier_fictif, faux, secret_webhook=SECRET)
+        wh = TestClient(TestServer(creer_app_webhook(app[CLE_GESTION])))
+        await wh.start_server()
+        try:
+            corps = json.dumps({"object": "event", "id": "evt_3", "type": "realtime.call.incoming",
+                                "data": {"call_id": "rtc_sip_3", "sip_headers": []}}).encode()
+            ts = str(int(time.time()))
+            ent = {"webhook-id": "wh_c", "webhook-timestamp": ts, "webhook-signature": _signer(SECRET, "wh_c", ts, corps),
+                   "Content-Type": "application/json"}
+            assert (await wh.post("/webhook", data=corps, headers=ent)).status == 200
+            await asyncio.sleep(0.3)
+            canal = faux.canaux["rtc_sip_3"]
+            await asyncio.wait_for(canal.connecte.wait(), 3)
+            await canal.attendre(lambda e: e.get("type") == "response.create")
+            await canal.client_dit("u1", "Gros mot.")
+            await canal.appels_outils("r1", [("c1", "hors_sujet", {"insulte": True})])
+            await canal.attendre(lambda e: e.get("type") == "response.create")
+            assert canal.sorties_outils()["c1"]["dire"].startswith("On reste poli")
+            await canal.reponse_vocale("r2", canal.sorties_outils()["c1"]["dire"])
+            await canal.client_dit("u2", "Encore un gros mot.")
+            await canal.appels_outils("r3", [("c2", "hors_sujet", {"insulte": True})])
+            rc = await canal.attendre(lambda e: e.get("type") == "response.create" and e.get("response"))
+            assert rc["response"]["metadata"] == {"symps": "abus"}
+            assert not faux.actions("hangup")
+            await canal.reponse_vocale("r4", "Je vais raccrocher. Bonne journée !", metadata=rc["response"]["metadata"])
+            await asyncio.sleep(1.5)
+            assert len(faux.actions("hangup")) == 1 and cuisine.tickets() == []
+        finally:
+            await wh.close()
+            await _fermer(client, sv)
+
+    lancer(scenario())

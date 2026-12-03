@@ -71,7 +71,7 @@ try {
   await page.goto(`http://localhost:${PORT}/`);
   await page.waitForFunction(() => document.getElementById("carte-bandeau").textContent.includes("articles"));
   const bandeau = await page.textContent("#carte-bandeau");
-  ok(bandeau.includes("Menu_Chez_Toto.xlsx") && bandeau.includes("34 articles importés"), "bandeau : " + bandeau);
+  ok(bandeau.includes("Menu_Chez_Toto.xlsx") && bandeau.includes("39 articles importés"), "bandeau : " + bandeau);
   for (const t of ["Tester au micro", "Raccrocher", "Voir les tickets"]) ok(await page.isVisible(`text=${t}`), `bouton « ${t} » visible`);
   ok(await page.isDisabled("#btn-raccrocher"), "« Raccrocher » inactif avant l'appel");
 

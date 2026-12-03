@@ -165,6 +165,8 @@ def config_session(catalogue: dict, canal: str, cfg: Config, voix: str | None = 
         },
         "tools": OUTILS,
         "tool_choice": "auto",
+        # Garde-fou : une réponse ne peut pas dépasser ~50 s de parole (aucune phrase normale n'en approche).
+        "max_output_tokens": 1200,
     }
 
 
@@ -349,6 +351,15 @@ class Appel:
                 self._fin_programmee = True
                 asyncio.get_running_loop().call_later(1.5, lambda: asyncio.ensure_future(
                     self.raccrocher("commande confirmée, au revoir joué")))
+        # Trolls répétés : on raccroche après « Je vais raccrocher. Bonne journée ! » (navigateur et téléphone).
+        if typ in ("output_audio_buffer.stopped", "response.done") and self.moteur.raccrocher_pour_abus \
+                and not self._fin_programmee:
+            rid = evt.get("response_id") or (evt.get("response") or {}).get("id")
+            r = self.moteur.reponses.get(rid) or {}
+            if r.get("role") == "abus" and (typ == "output_audio_buffer.stopped" or not self.moteur.buffer_audio_observe):
+                self._fin_programmee = True
+                asyncio.get_running_loop().call_later(1.0, lambda: asyncio.ensure_future(
+                    self.raccrocher("propos hors sujet ou insultes répétés")))
         if typ in ("output_audio_buffer.stopped", "response.done") and self.moteur.transfert_demande \
                 and not self._transfert_fait:
             if typ == "output_audio_buffer.stopped" or not self.moteur.buffer_audio_observe:

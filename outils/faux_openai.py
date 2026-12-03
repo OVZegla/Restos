@@ -206,10 +206,11 @@ async def scenario_demo(c: Canal):
     await c.attendre(lambda e: e.get("type") == "response.create")
     await c.reponse_vocale("r2", c.sorties_outils()["c2"]["dire"])  # « Oui, pas de problème. Vous le voulez en américain ? »
     await asyncio.sleep(0.5)
-    await c.client_dit("u2", "Non merci.")
-    await c.reponse_vocale("r3", "Avec ceci ?")
-    await asyncio.sleep(0.5)
-    await c.client_dit("u3", "C'est tout.")
+    for i, suivante in enumerate(c.sorties_outils()["c2"].get("si_non", [])):  # dessert, puis « Avec ceci ? »
+        await c.client_dit(f"u{2 + i}", "Non merci.")
+        await c.reponse_vocale(f"r3{i}", suivante["dire"])
+        await asyncio.sleep(0.3)
+    await c.client_dit("u9", "C'est tout.")
     await c.appels_outils("r4", [("c3", "terminer_commande", {})])
     rc = await c.attendre(lambda e: e.get("type") == "response.create" and e.get("response"))
     await c.reponse_vocale("r5", c.sorties_outils()["c3"]["dire"], metadata=(rc.get("response") or {}).get("metadata"))

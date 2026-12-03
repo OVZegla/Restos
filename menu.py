@@ -219,6 +219,10 @@ def importer_classeur(chemin: Path, env: dict | None = None) -> dict:
 
     env = os.environ if env is None else env
     accepter_a_valider = (env.get("MENU_ACCEPTER_A_VALIDER") or "0").strip() in ("1", "oui", "true")
+    # Rubriques vendues même au statut « À valider » (prix lisible, jamais « prix incertain ») :
+    # par défaut les desserts, pour que l'assistante puisse en proposer. Vide = aucune.
+    brut_cat = env.get("MENU_VENDRE_A_VALIDER")
+    cats_a_valider = {normaliser(c.strip()) for c in ("Desserts" if brut_cat is None else brut_cat).split(",") if c.strip()}
     contenu = Path(chemin).read_bytes()  # copie en mémoire : le fichier n'est jamais modifié
     wb_f = openpyxl.load_workbook(io.BytesIO(contenu), read_only=True, data_only=False)
     wb_v = openpyxl.load_workbook(io.BytesIO(contenu), read_only=True, data_only=True)
@@ -333,7 +337,8 @@ def importer_classeur(chemin: Path, env: dict | None = None) -> dict:
             vide = c_base or "colonne prix"
             raison = f"aucun prix lisible ({vide} vide)" if pb_base in (None, "vide") else f"{c_base} : {pb_base}"
         elif STATUT_RESERVE.search(st) and not STATUT_RUPTURE.search(st):
-            if not accepter_a_valider or STATUT_RESERVE_PRIX.search(st):
+            ok_rubrique = accepter_a_valider or normaliser(categorie_courante) in cats_a_valider
+            if not ok_rubrique or STATUT_RESERVE_PRIX.search(st):
                 raison = f"statut « {statut} »"
         if notes and raison is None and not variantes:
             raison = "; ".join(notes)

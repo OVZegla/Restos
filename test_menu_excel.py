@@ -86,8 +86,11 @@ def test_reference_cellules_et_total(ref, valeurs, catalogue):
 def test_import_feuille_et_compte(catalogue):
     assert catalogue["source"]["feuille"] == "Menu POC"
     assert catalogue["restaurant"] == "Chez Toto"
-    assert catalogue["nb_vendables"] == 34
-    assert len(catalogue["a_verifier"]) == 36
+    # 34 lignes validées + 5 desserts « À valider » vendus par défaut (MENU_VENDRE_A_VALIDER=Desserts) ;
+    # le Tiramisu au « prix incertain » reste à vérifier
+    assert catalogue["nb_vendables"] == 39
+    assert len(catalogue["a_verifier"]) == 31
+    assert "Tiramisu" in {a["nom"] for a in catalogue["a_verifier"]}
     assert any("Carte noire" in r for r in catalogue["remarques"])
 
 
@@ -263,17 +266,17 @@ def test_propositions_carte_reelle(catalogue):
     r = ajouter(article_id="POC-002", quantite=1, choix={"sauce": "Andalouse"})
     assert r["dire"] == "Oui, pas de problème. Vous le voulez en américain ?"
     assert "+1,80 €" in r["infos_si_le_client_demande"]
-    assert [x["dire"] for x in r["si_non"]] == ["Avec ceci, une boisson ?", "Avec ceci ?"]
+    assert [x["dire"] for x in r["si_non"]] == ["Avec ceci, je vous propose une boisson ou un dessert ?", "Avec ceci ?"]
     r = ajouter(article_id="POC-013", quantite=1, options=["americain"], choix={"sauce": "Ketchup"})
-    # « en américain » : frites déjà dans le sandwich ; la boisson n'a pas encore été dite
-    assert r["dire"] == "Très bien. Avec ceci, une boisson ?"
-    assert "Canettes 1,50 €" in r["infos_si_le_client_demande"]
+    # « en américain » : frites déjà dans le sandwich ; boisson et dessert pas encore dits
+    assert r["dire"] == "Très bien. Avec ceci, je vous propose une boisson ou un dessert ?"
+    assert "Canettes 1,50 €" in r["infos_si_le_client_demande"] and "Mars 1,00 €" in r["infos_si_le_client_demande"]
     r = ajouter(article_id="POC-053", quantite=1)
     assert r["dire"] == "Très bien. Coca, Fanta, Sprite ou eau ?"
     r = ajouter(article_id="POC-053", quantite=1, choix={"parfum": "coca"})
     assert r["dire"] == "Avec ceci ?"
     r = asyncio.run(m.executer("terminer_commande", {}))
-    # desserts « À valider » donc non vendables par défaut : phrase de fin directe
+    # boisson et dessert déjà proposés : phrase de fin directe
     assert r["dire"] == ("Parfait ! 1 Sandwich Thon sauce Andalouse, 1 Cheese Burger en américain sauce Ketchup et 1 Canette Coca. "
                          "Ça fera 13 euros 80 à régler au retrait. À bientôt !")
 
@@ -324,7 +327,7 @@ def test_essais_loic_du_2_decembre(catalogue):
         r = await outils(m, "r1", [("c1", "ajouter_article", {"article_id": "POC-019", "quantite": 1,
                                                               "options": ["americain"], "sauce": "ketchup"}),
                                    ("c2", "ajouter_article", {"article_id": "POC-053", "quantite": 1, "choix": "coca"})])
-        assert "dire" not in r["c1"] and r["c2"]["dire"] == "Oui, pas de problème. Avec ceci ?"
+        assert "dire" not in r["c1"] and r["c2"]["dire"] == "Oui, pas de problème. Et un petit dessert avec ça ?"
         assert m.panier.total() == 800 + 180 + 150
 
         # Essai 2 : « en menu » alors que la carte n'a pas de formule
@@ -337,5 +340,33 @@ def test_essais_loic_du_2_decembre(catalogue):
         r = await outils(m, "r1", [("c1", "ajouter_article", {"article_id": "POC-013", "quantite": 1})])
         assert r["c1"]["ok"] is False and r["c1"]["dire"] == "Oui, pas de problème. Et la sauce ?"
         assert "Andalouse" not in r["c1"]["dire"] and "possibles" not in r["c1"]
+
+    asyncio.run(scenario())
+
+
+def test_essais_loic_du_3_decembre(catalogue):
+    """Trolls, « de l'eau » = canette eau, liste des burgers sans répéter « burger », desserts proposés."""
+    import asyncio
+    from commande import MoteurCommande, instructions, listes_rubriques
+
+    listes = listes_rubriques(catalogue)
+    assert listes["Hamburgers"] == "cheese, bacon, chèvre, raclette, maroilles, chicken, toto, fish, végé, toto+"
+    assert listes["Tacos"] == "1 viande, 2 viandes, 3 viandes"
+    assert listes["Boissons"].startswith("canettes (coca, fanta, sprite, eau)")
+    txt = instructions(catalogue, "navigateur")
+    assert "Vouvoie toujours" in txt and "hors_sujet" in txt and "« de l'eau » = Canettes parfum Eau" in txt
+
+    async def scenario():
+        m = MoteurCommande("essai-5", "navigateur", catalogue)
+        r = await m.executer("hors_sujet", {"insulte": True})
+        assert r["dire"] == "On reste poli, s'il vous plaît. Qu'est-ce que je vous prépare ?" and not m.raccrocher_pour_abus
+        # le modèle oublie le parfum : repris dans la phrase du client
+        m.tours.append({"item_id": "u1", "texte": "Ouais, de l'eau.", "debut": 1})
+        r = await m.executer("ajouter_article", {"article_id": "POC-053", "quantite": 1})
+        assert r["ok"] and m.panier.lignes[0]["designation"] == "Canettes (Eau)"
+        r = await m.executer("hors_sujet", {"insulte": False})
+        assert r["dire"] == "Je suis là pour les commandes. Avec ceci ?"
+        r = await m.executer("hors_sujet", {"insulte": True})
+        assert r["raccrocher"] and r["dire"] == "Je vais raccrocher. Bonne journée !" and m.raccrocher_pour_abus
 
     asyncio.run(scenario())

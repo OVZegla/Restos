@@ -72,6 +72,11 @@ OUTILS = [
      "description": "Le client a fini (« c'est tout », « non merci » à « Avec ceci ? »). Retourne la phrase de fin "
                     "(récapitulatif, total à régler, au revoir) ; la commande part en cuisine quand elle a été entendue.",
      "parameters": {"type": "object", "properties": {}}},
+    {"type": "function", "name": "hors_sujet",
+     "description": "Insulte, provocation, blague, politique ou question sans rapport avec la commande. "
+                    "Retourne la phrase courte à dire (au bout de quelques abus, l'appel est raccroché).",
+     "parameters": {"type": "object", "properties": {
+         "insulte": {"type": "boolean", "description": "true si insulte ou propos grossier"}}}},
     {"type": "function", "name": "transferer_equipe",
      "description": "Passe la main à l'équipe du restaurant (allergie, question alimentaire incertaine, demande d'un humain).",
      "parameters": {"type": "object", "properties": {"raison": {"type": "string"}}, "required": ["raison"]}},
@@ -118,6 +123,36 @@ def _rubriques(catalogue: dict) -> list[str]:
     return vues
 
 
+def _singulier(m: str) -> str:
+    return m[:-1] if m.endswith("s") and len(m) > 3 else m
+
+
+def listes_rubriques(catalogue: dict) -> dict[str, str]:
+    """« Hamburgers » -> « cheese, bacon, chèvre… » : on ne répète pas « burger » à chaque nom."""
+    par_rub: dict[str, list[dict]] = {}
+    for a in catalogue["articles"]:
+        if a.get("disponible", True) and a["categorie"] in _rubriques(catalogue):
+            par_rub.setdefault(a["categorie"], []).append(a)
+    res = {}
+    for rub, arts in par_rub.items():
+        noms = [a["nom"] for a in arts]
+        mots = [[_singulier(normaliser(m)) for m in re.findall(r"[\w+’']+", n)] for n in noms]
+        commun = {m for m in set(sum(mots, [])) if len(noms) > 1 and sum(m in x for x in mots) * 3 >= len(noms) * 2}
+        commun |= {_singulier(normaliser(rub))} if len(noms) > 1 else set()
+        courts = []
+        for a, n in zip(arts, noms):
+            garde = [m for m in re.findall(r"[\w+’']+", n) if _singulier(normaliser(m)) not in commun]
+            if not garde or all(m.isdigit() for m in garde):  # « Tacos 1 viande » -> « 1 viande »
+                garde = [m for m in re.findall(r"[\w+’']+", n) if _singulier(normaliser(m)) != _singulier(normaliser(rub))]
+            c = " ".join(garde) if garde else n
+            ch = next((c_["valeurs"] for c_ in a["choix"] if c_["id"] == "parfum"), None)
+            courts.append(c[0].lower() + c[1:] if c[:1].isupper() and not c.isupper() else c)
+            if ch:
+                courts[-1] = f"{courts[-1]} ({', '.join(v.lower() for v in ch)})"
+        res[rub] = ", ".join(courts)
+    return res
+
+
 def consigne_salutation(catalogue: dict) -> str:
     """Instructions de la toute première réponse (envoyées avec response.create)."""
     return (f"Dis seulement, avec le sourire et un ton enjoué : « Bonjour, ici l'assistante IA de "
@@ -134,6 +169,13 @@ def instructions(catalogue: dict, canal: str) -> str:
                    "« en menu », dis-le en une phrase et propose une frite et une boisson à l'unité.") if sans_menu else ""
     carte = "\n".join(_ligne_carte(a) for a in catalogue["articles"])
     hors = ", ".join(sorted({a["nom"] for a in catalogue["a_verifier"]}))
+    listes = "\n".join(f"  · {r} : {l}" for r, l in listes_rubriques(catalogue).items())
+    boissons = ""
+    for a in catalogue["articles"]:
+        ch = next((c["valeurs"] for c in a["choix"] if c["id"] == "parfum"), None)
+        if ch and a.get("disponible", True):
+            boissons += (f"\n- « {' », « '.join(v.lower() for v in ch)} » se commandent avec l'article {a['nom']} "
+                         f"({a['id']}) et ce parfum, ex. « de l'eau » = {a['nom']} parfum {ch[-1]}.")
     transfert = (
         "Au téléphone : propose de passer l'équipe ; si le client accepte, appelle transferer_equipe "
         "puis dis en une phrase que tu le mets en relation."
@@ -144,10 +186,13 @@ def instructions(catalogue: dict, canal: str) -> str:
 
 Style
 - Accent standard de France métropolitaine, ton enjoué et naturel de vendeuse de friterie. Phrases très courtes, une question à la fois.
+- Vouvoie toujours le client, même s'il te tutoie.
 - La salutation est déjà faite : ne redis jamais bonjour, ne te représente plus, ne commence jamais une phrase par le nom du restaurant.
 - Ne répète pas la commande du client et ne relis pas le panier : le récapitulatif est fait une seule fois, à la fin.
 - Aucune phrase d'attente (« je note », « laissez-moi vérifier ») : appelle l'outil sans rien dire avant.
-- Bruit, silence ou phrase incompréhensible : dis seulement « Pardon ? », sans répéter ta question.{chez}
+- Bruit ou mots inaudibles : dis seulement « Pardon ? », sans répéter ta question. Une vraie question, même inattendue, mérite une réponse.
+- Insulte, provocation, blague, politique ou sujet sans rapport : n'argumente pas, appelle hors_sujet et dis son dire, rien de plus.
+- Sur place : les commandes par téléphone sont à emporter. Horaires, adresse ou autre question pratique que tu ne connais pas : l'équipe répondra au retrait.{chez}
 
 Déroulé (le serveur te souffle chaque phrase)
 1. Le client demande un article : ajouter_article, un appel par article, avec ce qu'il a déjà précisé (sauce, parfum, quantité, américain).
@@ -161,8 +206,9 @@ Règles
 - Pour changer un article déjà pris (« oui, en américain », autre sauce) : modifier_ligne sur sa ligne, jamais un nouvel ajout.
 - Tu ne vois pas l'écran du client : si un nom correspond à plusieurs articles (ex. « thon » en sandwich, panini ou salade), demande lequel. Si tu n'es pas sûre, fais répéter.
 - Un résultat sans dire (erreur) : explique-le en une phrase et pose la question utile.
-- Si on demande la carte : cite les rubriques en une phrase ({rubriques}) et demande ce qui fait envie. Détaille une rubrique seulement si on te le demande, quatre ou cinq articles au plus.{pas_de_menu}
-- Article absent de la carte : dis-le et propose quelque chose d'approchant. Question hors sujet : une phrase, puis retour à la commande.
+- Si on demande la carte : cite les rubriques en une phrase ({rubriques}) et demande ce qui fait envie. Si on demande le détail d'une rubrique, dis exactement sa liste courte ci-dessous (sans prix, sans répéter le nom de la rubrique), puis « Lequel vous tente ? ».{pas_de_menu}
+{listes}{boissons}
+- Article absent de la carte : dis-le et propose quelque chose d'approchant.
 
 Sécurité alimentaire
 - Ne confirme jamais une composition, un allergène ou l'absence d'un ingrédient : les notes de la carte sont indicatives.
@@ -364,6 +410,8 @@ class MoteurCommande:
         self._dernier_tour_fini: str | None = None
         self.recap_final = recap_final
         self.confirme_le: float | None = None
+        self.abus = {"insultes": 0, "hors_sujet": 0}
+        self.raccrocher_pour_abus = False
         self._transcrits: dict[str, asyncio.Event] = {}
         self.debut = horloge()
 
@@ -387,6 +435,19 @@ class MoteurCommande:
             self.reponses[rid] = {"id": rid, "role": None, "statut": None, "texte": None, "audio_debut": None,
                                   "audio_fin": None, "interrompue": False, "terminee": None}
         return self.reponses[rid]
+
+    def cout_detail(self) -> dict:
+        """Coût par poste (USD), pour voir où partent les centimes."""
+        u, t = self.usage, self.tarifs
+        return {k: round(v, 5) for k, v in {
+            "voix_assistante": u["audio_sortie"] * t["audio_sortie"] / 1e6,
+            "voix_client_nouvelle": (u["audio_entree"] - u["audio_entree_cache"]) * t["audio_entree"] / 1e6,
+            "voix_relue_en_cache": u["audio_entree_cache"] * t["audio_entree_cache"] / 1e6,
+            "consignes_et_texte": ((u["texte_entree"] - u["texte_entree_cache"]) * t["texte_entree"]
+                                   + u["texte_entree_cache"] * t["texte_entree_cache"]
+                                   + u["texte_sortie"] * t["texte_sortie"]) / 1e6,
+            "transcription": u["transcription_s"] / 60 * t["transcription_minute"],
+        }.items()}
 
     def cout_usd(self) -> float:
         u, t = self.usage, self.tarifs
@@ -576,6 +637,8 @@ class MoteurCommande:
                 if nom == "terminer_commande" and res.get("ok") and not res.get("deja_enregistree") \
                         and self.recap and res.get("fin"):
                     role_suivant = f"final-{self.recap['version']}"
+                elif nom == "hors_sujet" and res.get("raccrocher"):
+                    role_suivant = "abus"
             self.outils_traites[cid] = res
             resultats.append((cid, nom, res))
         self._composer(resultats)
@@ -658,11 +721,12 @@ class MoteurCommande:
                 try:
                     l = ajout(choix)
                 except ErreurPanier as e:
-                    sauce = (self._sauce_entendue(e.details.get("possibles") or [])
-                             if e.details.get("choix_manquant") == "sauce" and not isinstance(choix, str) else None)
-                    if not sauce:
+                    manque = e.details.get("choix_manquant")
+                    val = (self._sauce_entendue(e.details.get("possibles") or [])
+                           if manque and manque != "variante" and not isinstance(choix, str) else None)
+                    if not val:
                         raise
-                    l = ajout({**(choix or {}), "sauce": sauce})
+                    l = ajout({**(choix or {}), manque: val})  # « une canette, de l'eau » : parfum repris
                 return {"ok": True, "ajoute": f"ligne {l['ligne']} : {l['quantite']} {l['designation']}"}
             if nom == "modifier_ligne":
                 l = self.panier.modifier(args.get("ligne"), args.get("quantite"), args.get("variante"),
@@ -681,6 +745,8 @@ class MoteurCommande:
                         "consigne": "Si le client demande ce qu'il a pris, lis les lignes du panier, sans les identifiants."}
             if nom == "terminer_commande":
                 return self._terminer()
+            if nom == "hors_sujet":
+                return self._hors_sujet(bool(args.get("insulte")))
             if nom == "transferer_equipe":
                 return self._transferer(args.get("raison", ""))
             return {"ok": False, "erreur": f"Outil inconnu : {nom}"}
@@ -822,7 +888,8 @@ class MoteurCommande:
                 extras.append((sujet, racine, mot, arts))
         if extras:
             mots = [e[2] for e in extras]
-            phrase = (f"Avec ceci, {mots[0]} ?" if len(mots) == 1 else
+            phrase = ("Et un petit dessert avec ça ?" if mots == ["un dessert"] else
+                      f"Avec ceci, {mots[0]} ?" if len(mots) == 1 else
                       "Avec ceci, je vous propose " + ", ".join(mots[:-1]) + " ou " + mots[-1] + " ?")
             file.append({"sujets": [e[0] for e in extras], "mots": [e[1] for e in extras], "dire": phrase,
                          "si_oui": "demander lequel s'il ne l'a pas dit, puis ajouter_article",
@@ -830,6 +897,21 @@ class MoteurCommande:
         file.append({"sujets": [], "mots": [], "dire": "Avec ceci ?",
                      "si_oui": "ajouter ce que le client demande ; s'il a fini : terminer_commande"})
         return file
+
+    def _hors_sujet(self, insulte: bool) -> dict:
+        """Réponse fixe et courte aux trolls : pas de débat, pas de jetons gaspillés.
+        2 insultes ou 4 hors-sujet : l'assistante raccroche (la ligne et l'IA ne tournent plus pour rien)."""
+        self.abus["insultes" if insulte else "hors_sujet"] += 1
+        i, h = self.abus["insultes"], self.abus["hors_sujet"]
+        suite = "Qu'est-ce que je vous prépare ?" if not self.panier.lignes else "Avec ceci ?"
+        if i >= 2 or i + h >= 4:
+            self.raccrocher_pour_abus = True
+            self.journal.append({"role": "systeme", "texte": "Appel raccroché : propos hors sujet ou insultes répétés.",
+                                 "t": round(self.horloge() - self.debut, 1)})
+            return {"ok": True, "raccrocher": True, "dire": "Je vais raccrocher. Bonne journée !"}
+        if insulte:
+            return {"ok": True, "dire": f"On reste poli, s'il vous plaît. {suite}"}
+        return {"ok": True, "dire": f"Je suis là pour les commandes. {suite}"}
 
     def _panier_court(self):
         return [f"ligne {l['ligne']} : {l['quantite']} {l['designation']}" for l in self.panier.lignes]
@@ -934,6 +1016,7 @@ class MoteurCommande:
             "latences_ms": self.latences_ms,
             "latence_mediane_ms": lat[len(lat) // 2] if lat else None,
             "cout_usd": self.cout_usd(),
+            "cout_detail": self.cout_detail(),
             "usage": self.usage,
             "erreurs": self.erreurs[-10:],
             "duree_s": round(self.horloge() - self.debut, 1),
