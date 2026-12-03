@@ -7,37 +7,40 @@
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🧾</text></svg>">
 <link rel="stylesheet" href="/static/style.css">
 <style>
-  body { background: #17130f; color: #f5efe6; }
-  .entete-int { max-width: none; }
-  main { max-width: none; padding: 18px 20px; }
-  .horloge { font-size: .82rem; color: #bfb4a7; }
-  .tickets { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 14px; }
-  .tickets > p { color: #9a8f83; font-size: 1.1rem; }
-  .tk { background: #fffdf8; color: #221c17; border-radius: 16px; overflow: hidden; box-shadow: 0 10px 30px rgba(0,0,0,.35); display: flex; flex-direction: column; }
-  .tk::before { content: "À PRÉPARER"; display: block; background: #f2b705; color: #221c17; font-weight: 800; font-size: .75rem; letter-spacing: .12em; padding: 6px 14px; }
-  .tk.pret::before { content: "PRÊT — EN ATTENTE DU CLIENT"; background: #1f9d63; color: #fff; }
-  .tk.retire { opacity: .4; } .tk.retire::before { content: "RETIRÉ"; background: #8b8075; color: #fff; }
+  main { max-width: none; padding: 26px 28px 40px; }
+  .horloge { margin-left: auto; font-size: .85rem; color: var(--doux); }
+  .tickets { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 26px 22px; align-items: start; }
+  .tickets > p { color: var(--doux); font-size: 1.1rem; }
+  .tk { background: #fff; position: relative; box-shadow: var(--ombre); border-radius: 12px 12px 0 0; padding: 0 0 22px; margin-bottom: 12px; display: flex; flex-direction: column; }
+  .tk::after { content: ""; position: absolute; left: 0; right: 0; bottom: -12px; height: 12px;
+    background: linear-gradient(-45deg, transparent 8px, #fff 0) 0 0 / 16px 12px repeat-x,
+                linear-gradient(45deg, transparent 8px, #fff 0) 0 0 / 16px 12px repeat-x; }
+  .tk::before { content: "À PRÉPARER"; display: block; background: var(--bleu); color: #fff; font-weight: 800; font-size: .74rem;
+    letter-spacing: .12em; padding: 7px 18px; border-radius: 12px 12px 0 0; }
+  .tk.pret::before { content: "PRÊT — EN ATTENTE DU CLIENT"; background: var(--vert); }
+  .tk.retire { opacity: .45; } .tk.retire::before { content: "RETIRÉ"; background: #8a8a85; }
   .tk.nouveau { animation: flash 1s 3; }
-  @keyframes flash { 50% { box-shadow: 0 0 0 5px #f2b705, 0 10px 30px rgba(0,0,0,.35); } }
-  .tk > * { margin-left: 16px; margin-right: 16px; }
-  .num { font-size: 2.4rem; font-weight: 900; letter-spacing: -.03em; margin-top: 8px; }
-  .tk ul { list-style: none; padding: 10px 0; margin-top: 8px; margin-bottom: 8px; font-size: 1.12rem; border-top: 1px dashed #e3dace; border-bottom: 1px dashed #e3dace; flex: 1; }
-  .tk li { padding: 4px 0; font-weight: 600; }
-  .tk .bas { display: flex; justify-content: space-between; align-items: center; font-weight: 800; margin-bottom: 14px; font-size: 1.05rem; }
-  .tk .bas button { font: inherit; font-size: 1rem; font-weight: 800; border: 0; border-radius: 12px; padding: 10px 20px; cursor: pointer; background: #1f9d63; color: #fff; }
-  .tk.pret .bas button { background: #221c17; }
+  @keyframes flash { 50% { box-shadow: 0 0 0 5px var(--rouge), var(--ombre); } }
+  .tk > * { margin-left: 20px; margin-right: 20px; }
+  .num { font-size: 2.6rem; font-weight: 850; letter-spacing: -.04em; margin-top: 10px; line-height: 1.1; }
+  .tk .petit { font-size: .82rem; }
+  .tk ul { list-style: none; padding: 12px 0; margin-top: 12px; margin-bottom: 14px; font-family: var(--mono); font-size: 1.08rem;
+    border-top: 3px dotted #c4c4bf; border-bottom: 1.5px solid var(--encre); flex: 1; }
+  .tk li { padding: 4px 0; }
+  .tk .bas { display: flex; justify-content: space-between; align-items: center; font-weight: 850; font-size: 1.15rem; letter-spacing: -.02em; }
+  .tk .bas button { font: inherit; font-size: 1rem; font-weight: 750; border: 0; border-radius: 10px; padding: 11px 22px; cursor: pointer; background: var(--bleu); color: #fff; }
+  .tk.pret .bas button { background: var(--encre); }
 </style>
 </head>
 <body>
-<header class="entete">
-  <div class="entete-int">
-    <div class="marque">
-      <span class="logo" aria-hidden="true">👨‍🍳</span>
-      <div><h1>Cuisine — commandes à emporter</h1><div class="sous-titre">Paiement au retrait</div></div>
-    </div>
-    <span class="horloge">Actualisation automatique toutes les 2 s — <span id="maj"></span></span>
+<nav class="barre">
+  <div class="barre-int">
+    <a class="logo-symps" href="/">Symp’s</a>
+    <div class="onglets"><a class="onglet" href="/">Appels</a><a class="onglet" href="/#carte">Carte</a><span class="onglet actif">Cuisine</span></div>
+    <span class="horloge">Actualisation toutes les 2 s — <span id="maj"></span></span>
   </div>
-</header>
+</nav>
+<div style="max-width:none;padding:26px 28px 0"><h1>Commandes à emporter</h1><p class="petit" style="margin:6px 0 0">Paiement au retrait</p></div>
 <main><div id="tickets" class="tickets"><p>Aucun ticket aujourd'hui.</p></div></main>
 <script>
 "use strict";

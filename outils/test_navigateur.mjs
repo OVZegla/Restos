@@ -75,7 +75,9 @@ try {
   for (const t of ["Tester au micro", "Raccrocher", "Voir les tickets"]) ok(await page.isVisible(`text=${t}`), `bouton « ${t} » visible`);
   ok(await page.isDisabled("#btn-raccrocher"), "« Raccrocher » inactif avant l'appel");
 
-  console.log("2. Vérifier une commande (privé)");
+  console.log("2. Vérifier une commande (privé, onglet Carte)");
+  await page.click("[data-onglet=carte]");
+  ok(await page.isVisible("#carte-liste .rubrique"), "onglet Carte : " + (await page.$$eval("#carte-liste .rubrique", (r) => r.length)) + " rubriques affichées");
   await page.click("#verif summary");
   await page.selectOption("#v-article", "POC-013");
   await page.click("#v-ajouter");
@@ -85,6 +87,8 @@ try {
   await page.waitForFunction(() => document.getElementById("v-total").textContent === "9,00 €");
   ok(true, "total attendu Excel 9,00 € avec cellules " + (await page.textContent("#v-table tbody")).match(/Menu POC![A-Z]+\d+/g).join(", "));
   ok((await page.textContent("#panier-total")) === "0,00 €", "le panier vocal reste vide");
+  await page.screenshot({ path: path.join(sortie, "onglet_carte.png"), fullPage: true });
+  await page.click("[data-onglet=appels]");
 
   console.log("3. Appel (faux OpenAI, conversation scriptée)");
   await page.selectOption("#voix", "coral");
@@ -117,6 +121,13 @@ try {
   ok(await page.evaluate(() => !window.__pc.piste || window.__pc.piste.readyState === "ended"), "piste micro arrêtée");
   await page.waitForFunction(() => document.getElementById("statut-texte").textContent.startsWith("Appel terminé"), null, { timeout: 5000 }).catch(() => {});
   ok((await page.textContent("#statut-texte")).includes("ticket n°1"), "statut : " + (await page.textContent("#statut-texte")));
+  ok((await page.textContent("#ticket-etat")).includes("Envoyé en cuisine — n°1"), "ticket : " + (await page.textContent("#ticket-etat")));
+  ok(/^\d\d:\d\d$/.test(await page.textContent("#chrono")), "chrono : " + (await page.textContent("#chrono")));
+  await page.click("[data-onglet=tickets]");
+  await page.waitForSelector("#tickets .ticket");
+  ok((await page.textContent("#tickets .ticket")).includes("9,00 €"), "onglet Tickets : ticket n°1 affiché");
+  await page.screenshot({ path: path.join(sortie, "onglet_tickets.png"), fullPage: true });
+  await page.click("[data-onglet=appels]");
   ok(!(await page.isDisabled("#btn-micro")), "« Tester au micro » réactivé");
 
   console.log("5. Vue cuisine (deuxième onglet, actualisation automatique)");

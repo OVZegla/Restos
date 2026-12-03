@@ -11,14 +11,14 @@ let etatGeneral = null;
 let dernierDc = 0, dernierEtat = null, carteArticles = [], verifLignes = [], verifResultat = null;
 
 const STATUTS = {
-  repos: ["●", "Prêt. Cliquez sur « Tester au micro »."],
-  connexion: ["◌", "Connexion à l'assistante…"],
-  ecoute: ["🎙️", "Le micro écoute — parlez quand vous voulez."],
-  client_parle: ["🗣️", "Vous parlez…"],
-  reflexion: ["…", "L'assistante prépare sa réponse."],
-  assistante_parle: ["🔊", "L'assistante parle (vous pouvez l'interrompre)."],
-  termine: ["■", "Appel terminé. Micro fermé."],
-  erreur: ["⚠️", "Erreur — voir ci-dessous."],
+  repos: ["●", "Prêt à prendre un appel"],
+  connexion: ["◌", "Connexion…"],
+  ecoute: ["🎙️", "Appel en cours"],
+  client_parle: ["🗣️", "Le client parle"],
+  reflexion: ["…", "L'assistante réfléchit"],
+  assistante_parle: ["🔊", "L'assistante parle"],
+  termine: ["■", "Appel terminé"],
+  erreur: ["⚠️", "Erreur — voir ci-dessous"],
 };
 
 function statut(cle, texte) {
@@ -82,7 +82,7 @@ async function chargerEtat() {
       (c.nb_a_verifier ? `, ${c.nb_a_verifier} à vérifier` : "") + (c.modifie_le ? ` — modifié le ${c.modifie_le.replace("T", " à ")}` : "") +
       (c.erreur ? " — ERREUR : " + c.erreur : "");
   }
-  if (c.restaurant) { $("titre").textContent = "Assistant vocal — " + c.restaurant; document.title = "Test micro — " + c.restaurant; }
+  if (c.restaurant) { $("titre").textContent = c.restaurant; document.title = "Symp's — " + c.restaurant; }
   const cfg = $("config");
   cfg.replaceChildren(
     el("li", {}, "Clé OpenAI : ", e.cle_configuree ? "configurée (jamais affichée)" : "ABSENTE — ajoutez OPENAI_API_KEY dans .env puis redémarrez"),
@@ -107,9 +107,29 @@ async function chargerCarte() {
     groupe.append(el("option", { value: a.id }, `${a.nom}`));
   }
   majChampsVerif();
+  afficherCarte();
   const av = $("a-verifier");
   av.replaceChildren(...(r.a_verifier || []).map((a) => el("li", {}, `${a.id} ${a.nom} — ${a.raison}`)));
   if (!(r.a_verifier || []).length) av.append(el("li", {}, "Aucun."));
+}
+
+// Onglet « Carte » : les articles vendus, par rubrique, avec leurs prix (ceux du classeur).
+function afficherCarte() {
+  const div = $("carte-liste");
+  const rub = new Map();
+  for (const a of carteArticles) {
+    if (!a.disponible) continue;
+    if (!rub.has(a.categorie)) rub.set(a.categorie, []);
+    rub.get(a.categorie).push(a);
+  }
+  if (!rub.size) { div.textContent = "Aucun article vendable."; return; }
+  div.replaceChildren(...[...rub].map(([cat, arts]) => el("div", { class: "rubrique" }, el("h3", {}, cat),
+    ...arts.map((a) => {
+      const prix = a.variantes.map((v) => (a.variantes.length > 1 && v.libelle ? v.libelle + " " : "") + euros(v.prix)).join(" · ");
+      const det = [...a.options.map((o) => `${o.libelle} +${euros(o.prix)}`), ...a.choix.filter((c) => c.id !== "sauce").map((c) => c.valeurs.join(", "))];
+      return el("div", { class: "article", title: a.id }, el("span", { class: "nom" }, a.nom, det.length ? el("span", { class: "detail" }, det.join(" · ")) : null),
+        el("span", { class: "points" }), el("span", { class: "prix" }, prix));
+    }))));
 }
 
 function majChampsVerif() {
@@ -169,6 +189,7 @@ async function demarrer() {
   $("btn-micro").disabled = true;
   $("voix").disabled = true;
   statut("connexion", "Autorisation du micro…");
+  $("chrono").textContent = "00:00";
   try {
     flux = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
   } catch (e) {
@@ -215,7 +236,8 @@ async function demarrer() {
     await pc.setRemoteDescription({ type: "answer", sdp: await r.text() });
     $("btn-raccrocher").disabled = false;
     $("journal").replaceChildren();
-    statut("ecoute", "Connecté — l'assistante va vous saluer.");
+    demarrerChrono();
+    statut("ecoute");
     sondage = setInterval(suivre, 500);
   } catch (e) {
     nettoyer();
@@ -268,15 +290,74 @@ async function suivre() {
 }
 
 function ajouterJournal(j) {
-  $("journal").append(el("p", { class: j.role + (j.interrompue ? " interrompue" : "") },
-    (j.role === "client" ? "Vous : " : j.role === "assistante" ? "Assistante : " : "") + j.texte + (j.interrompue ? " (interrompue)" : "")));
+  const qui = j.role === "client" ? "Client" : j.role === "assistante" ? "Assistante" : "Info";
+  $("journal").append(el("div", { class: "tour " + j.role + (j.interrompue ? " interrompue" : "") },
+    el("span", { class: "qui" }, qui), el("span", { class: "quoi" }, j.texte + (j.interrompue ? " (interrompue)" : ""))));
+}
+
+// ---------------------------------------------------------------- chrono et onde
+let chronoDebut = null, chronoTimer = null;
+function demarrerChrono() {
+  chronoDebut = Date.now();
+  clearInterval(chronoTimer);
+  const maj = () => {
+    const s = Math.floor((Date.now() - chronoDebut) / 1000);
+    $("chrono").textContent = String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
+  };
+  maj(); chronoTimer = setInterval(maj, 1000);
+}
+function arreterChrono() { clearInterval(chronoTimer); chronoTimer = null; }
+
+// Onde façon oscilloscope : barres qui défilent, hauteur = niveau du micro ou de l'assistante.
+const onde = { niveaux: new Array(120).fill(0), phase: 0 };
+function dessinerOnde() {
+  const c = $("onde");
+  const w = c.clientWidth, h = c.clientHeight, r = window.devicePixelRatio || 1;
+  if (c.width !== w * r || c.height !== h * r) { c.width = w * r; c.height = h * r; }
+  const g = c.getContext("2d");
+  g.setTransform(r, 0, 0, r, 0, 0);
+  g.clearRect(0, 0, w, h);
+  const actif = !!pc;
+  const niv = actif ? Math.max($("niv-micro").value, $("niv-voix").value) : 0;
+  onde.phase += 0.06;
+  // au repos : légère respiration pour que la carte ne paraisse pas figée
+  const repos = 0.035 + 0.025 * Math.sin(onde.phase);
+  onde.niveaux.push(Math.max(niv, actif ? 0.03 : repos));
+  const pas = 9, n = Math.ceil(w / pas);
+  while (onde.niveaux.length > n) onde.niveaux.shift();
+  const voix = actif && $("niv-voix").value > $("niv-micro").value;
+  for (let i = 0; i < onde.niveaux.length; i++) {
+    const x = w - (onde.niveaux.length - i) * pas + pas / 2;
+    const a = Math.min(1, onde.niveaux[i] * 1.6);
+    const hb = Math.max(4, a * (h - 20));
+    const lum = 0.55 + 0.45 * a;
+    g.fillStyle = voix ? `rgba(255,255,255,${lum})` : `rgba(150,200,255,${lum})`;
+    g.beginPath();
+    g.roundRect ? g.roundRect(x - 2, h / 2 - hb / 2, 4, hb, 2) : g.rect(x - 2, h / 2 - hb / 2, 4, hb);
+    g.fill();
+  }
+  requestAnimationFrame(dessinerOnde);
+}
+
+// ---------------------------------------------------------------- onglets
+function ouvrirOnglet(nom) {
+  for (const b of document.querySelectorAll(".onglet")) b.classList.toggle("actif", b.dataset.onglet === nom);
+  for (const p of document.querySelectorAll(".panneau")) p.hidden = p.id !== "onglet-" + nom;
+  if (nom === "tickets") chargerTickets();
+  history.replaceState(null, "", nom === "appels" ? location.pathname : "#" + nom);
 }
 
 function afficherAppel(e) {
   const tb = $("panier").querySelector("tbody");
-  tb.replaceChildren(...e.panier.lignes.map((l) => el("tr", { title: l.sources }, el("td", {}, l.quantite), el("td", {}, l.designation),
-    el("td", {}, l.prix_unitaire_texte), el("td", {}, l.sous_total_texte))));
+  tb.replaceChildren(...e.panier.lignes.map((l) => el("tr", { title: `${l.prix_unitaire_texte} l'unité — ${l.sources}` },
+    el("td", {}, `${l.quantite} ×`), el("td", {}, l.designation), el("td", {}, l.sous_total_texte))));
   $("panier-total").textContent = e.panier.total_texte;
+  const te = $("ticket-etat");
+  te.className = "ticket-etat" + (e.ticket ? " envoye" : "");
+  te.textContent = e.ticket ? `Envoyé en cuisine — n°${e.ticket.numero}` :
+    e.recap && !e.recap.complet ? "À confirmer" :
+    ["abandonne", "termine"].includes(e.etat) ? "Non envoyé (appel terminé)" :
+    e.panier.lignes.length ? "En cours" : "En attente de la commande";
   const j = $("journal");
   j.replaceChildren();
   for (const x of e.journal) ajouterJournal(x);
@@ -297,6 +378,7 @@ function afficherAppel(e) {
 
 function nettoyer() {
   $("voix").disabled = false;
+  arreterChrono();
   if (sondage) { clearInterval(sondage); sondage = null; }
   try { if (dc) dc.close(); } catch (_) { }
   try { if (pc) pc.close(); } catch (_) { }
@@ -310,7 +392,7 @@ async function raccrocher(deja) {
   nettoyer();
   $("btn-raccrocher").disabled = true;
   $("btn-micro").disabled = false;
-  if (!$("statut").className.includes("erreur")) statut("termine", "Micro fermé — fin de l'appel…");
+  if (!$("statut").className.includes("erreur")) statut("termine", "Fin de l'appel…");
   if (id && !deja) {
     const r = await api("/api/appels/" + encodeURIComponent(id) + "/raccrocher", { method: "POST" });
     if (r.etat) { dernierEtat = r.etat; afficherAppel(r.etat); }
@@ -381,10 +463,14 @@ function majControle() {
 async function chargerTickets() {
   const r = await api("/api/tickets");
   const div = $("tickets");
+  const nb = $("nb-tickets");
+  nb.hidden = !(r.tickets && r.tickets.length);
+  nb.textContent = r.tickets ? r.tickets.length : "";
   if (!r.tickets || !r.tickets.length) { div.textContent = "Aucun ticket aujourd'hui."; return; }
-  div.replaceChildren(...r.tickets.slice(0, 8).map((t) => el("div", { class: "ticket" },
-    el("strong", {}, `n°${t.numero} — ${euros(t.total)}`), ` — ${t.cree_le.slice(11, 16)} — ${t.canal} — ${t.statut}`,
-    el("div", {}, t.lignes.map((l) => `${l.quantite} × ${l.designation}`).join(", ")))));
+  div.replaceChildren(...r.tickets.slice(0, 24).map((t) => el("div", { class: "ticket" },
+    el("strong", {}, `n°${t.numero} — ${euros(t.total)}`),
+    el("div", { class: "meta" }, `${t.cree_le.slice(11, 16)} — ${t.canal === "telephone" ? "téléphone" : "test micro"} — ${t.statut}`),
+    el("div", { class: "lignes" }, ...t.lignes.map((l) => el("div", {}, `${l.quantite} × ${l.designation}`))))));
 }
 
 // ---------------------------------------------------------------- branchements
@@ -417,6 +503,9 @@ $("btn-recharger").addEventListener("click", async () => {
 });
 window.addEventListener("beforeunload", () => { if (appelId && pc) navigator.sendBeacon && fetch("/api/appels/" + appelId + "/raccrocher", { method: "POST", keepalive: true }); });
 
+for (const b of document.querySelectorAll(".onglet")) b.addEventListener("click", () => ouvrirOnglet(b.dataset.onglet));
+if (["#carte", "#tickets"].includes(location.hash)) ouvrirOnglet(location.hash.slice(1));
+requestAnimationFrame(dessinerOnde);
 chargerEtat(); chargerCarte(); chargerTickets();
 setInterval(chargerTickets, 5000);
 setInterval(chargerEtat, 15000);

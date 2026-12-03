@@ -3,121 +3,145 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Assistant vocal — test au micro</title>
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🍟</text></svg>">
+<title>Symp's — prise de commande</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='24' fill='%231238f5'/><text x='50' y='72' font-size='62' text-anchor='middle' fill='white' font-family='Arial' font-weight='900'>S</text></svg>">
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-<header class="entete">
-  <div class="entete-int">
-    <div class="marque">
-      <span class="logo" aria-hidden="true">🍟</span>
-      <div>
-        <h1 id="titre">Assistant vocal</h1>
-        <div class="sous-titre">Prise de commande au téléphone — banc d'essai</div>
-      </div>
+<nav class="barre">
+  <div class="barre-int">
+    <a class="logo-symps" href="/">Symp’s</a>
+    <div class="onglets" role="tablist">
+      <button class="onglet actif" data-onglet="appels" role="tab">Appels</button>
+      <button class="onglet" data-onglet="carte" role="tab">Carte</button>
+      <button class="onglet" data-onglet="tickets" role="tab">Tickets <span id="nb-tickets" class="compteur" hidden></span></button>
     </div>
-    <div id="carte-bandeau" class="bandeau">Chargement de la carte…</div>
+    <div class="resto">
+      <svg class="icone-resto" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9l1.5-5h15L21 9M3 9h18M3 9c0 1.4 1 2.5 2.25 2.5S7.5 10.4 7.5 9c0 1.4 1 2.5 2.25 2.5S12 10.4 12 9c0 1.4 1 2.5 2.25 2.5S16.5 10.4 16.5 9c0 1.4 1 2.5 2.25 2.5S21 10.4 21 9M5 11.5V20h14v-8.5M10 20v-5h4v5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
+      <span id="titre">Restaurant</span>
+    </div>
   </div>
-</header>
+</nav>
 
 <main>
-<div class="haut">
-  <section class="carte-bloc appel">
-    <div id="statut" class="statut repos" aria-live="polite">
-      <div class="orbe" aria-hidden="true"><span class="onde"></span><span class="onde o2"></span><span id="statut-icone">●</span></div>
-      <div class="statut-txt">
-        <div class="statut-etiquette">État de l'appel</div>
-        <div id="statut-texte">Prêt. Cliquez sur « Tester au micro ».</div>
-      </div>
-    </div>
-
-    <div class="commandes">
-      <button id="btn-micro" class="gros vert">🎙️ Tester au micro</button>
-      <button id="btn-raccrocher" class="gros rouge" disabled>⏹ Raccrocher</button>
-      <a id="btn-tickets" class="gros clair" href="/cuisine" target="_blank" rel="noopener">🧾 Voir les tickets</a>
-    </div>
-
-    <div class="reglages">
-      <label class="choix-voix" title="La voix se choisit avant l'appel : raccrochez, changez, relancez.">
-        <span>Voix</span><select id="voix"></select></label>
-      <div id="niveaux">
-        <span>Micro</span><meter id="niv-micro" min="0" max="1" value="0"></meter>
-        <span>Assistante</span><meter id="niv-voix" min="0" max="1" value="0"></meter>
-      </div>
-    </div>
-
-    <section id="erreur" class="erreur" hidden>
-      <strong id="erreur-titre"></strong>
-      <div id="erreur-action"></div>
-      <button id="btn-reessayer" class="petit-bouton">Réessayer</button>
-    </section>
-  </section>
-
-  <section class="carte-bloc recu">
-    <div class="recu-tete">
-      <h2>Panier</h2><span class="pastille">calculé par le serveur</span>
-    </div>
-    <table id="panier"><thead><tr><th>Qté</th><th>Article</th><th>Prix unit.</th><th>Sous-total</th></tr></thead><tbody></tbody>
-      <tfoot><tr><td colspan="3">Total</td><td id="panier-total" class="montant">0,00 €</td></tr></tfoot></table>
-    <p id="appel-infos" class="petit"></p>
-  </section>
-</div>
-
-<div class="grille">
-  <section class="carte-bloc">
-    <h2>Conversation</h2>
-    <div id="journal" class="journal"><p class="vide">La transcription apparaîtra ici.</p></div>
-  </section>
-
-  <section class="carte-bloc">
-    <h2>Contrôle après l'appel</h2>
-    <div class="trois">
-      <div class="kpi"><h3>Attendu (Excel)</h3><div id="ctrl-attendu" class="gros-montant">—</div>
-        <p class="petit">Rempli par « Vérifier une commande » (facultatif).</p></div>
-      <div class="kpi"><h3>Entendu</h3><div id="ctrl-entendu" class="gros-montant">—</div>
-        <p id="ctrl-entendu-source" class="petit"></p>
-        <label class="petit">Montant entendu : <input id="saisie-entendu" inputmode="decimal" placeholder="ex. 12,00" size="7"></label></div>
-      <div class="kpi"><h3>Ticket cuisine</h3><div id="ctrl-ticket" class="gros-montant">—</div>
-        <p id="ctrl-ticket-num" class="petit"></p></div>
-    </div>
-    <ul id="ctrl-ecarts" class="ecarts"></ul>
-  </section>
-</div>
-
-<details class="carte-bloc" id="verif">
-  <summary><h2>Vérifier une commande</h2><span class="pastille">privé · facultatif</span></summary>
-  <p class="petit">Ces choix restent sur cet écran : ils ne remplissent pas le panier vocal, ne sont pas envoyés au modèle et ne créent aucun ticket.</p>
-  <div class="ligne-verif">
-    <select id="v-article"></select>
-    <select id="v-variante"></select>
-    <span id="v-options"></span>
-    <select id="v-choix" hidden></select>
-    <label>Qté <input id="v-qte" type="number" min="1" max="20" value="1"></label>
-    <button id="v-ajouter" class="petit-bouton">Ajouter</button>
-    <button id="v-vider" class="discret">Vider</button>
+<!-- ======================================================== APPELS -->
+<section class="panneau" id="onglet-appels">
+  <div class="titre-page">
+    <h1>Prise de commande</h1>
+    <div id="carte-bandeau" class="bandeau">Chargement de la carte…</div>
   </div>
-  <table id="v-table"><thead><tr><th>Qté</th><th>Article</th><th>Prix unit.</th><th>Sous-total</th><th>Cellules Excel</th><th></th></tr></thead><tbody></tbody>
-    <tfoot><tr><td colspan="3">Total attendu</td><td id="v-total" class="montant">0,00 €</td><td colspan="2"></td></tr></tfoot></table>
-</details>
 
-<div class="grille">
-  <section class="carte-bloc">
-    <h2>Tickets du jour</h2>
-    <div id="tickets" class="petit">Aucun ticket.</div>
-  </section>
-  <section class="carte-bloc">
-    <h2>Configuration</h2>
-    <ul id="config" class="petit liste-config"></ul>
-    <div class="actions">
-      <button id="btn-diag" class="discret">Vérifier la clé et les modèles (gratuit)</button>
-      <button id="btn-recharger" class="discret">Recharger la carte</button>
+  <div class="disposition">
+    <div class="colonne">
+      <section class="appel">
+        <div id="statut" class="statut repos" aria-live="polite">
+          <span class="point" aria-hidden="true"></span>
+          <span id="statut-icone" hidden>●</span>
+          <span id="statut-texte">Prêt à prendre un appel</span>
+          <span id="chrono">00:00</span>
+        </div>
+        <canvas id="onde" aria-hidden="true"></canvas>
+        <div class="commandes">
+          <button id="btn-micro" class="bouton blanc">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4M9 21h6" fill="none"/></svg>
+            Tester au micro</button>
+          <button id="btn-raccrocher" class="bouton rouge" disabled>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path class="plein" d="M3 15.5c5-4.7 13-4.7 18 0l-2.4 2.4-3.6-1.6v-2.6c-2-.7-4-.7-6 0v2.6l-3.6 1.6z"/></svg>
+            Raccrocher</button>
+        </div>
+        <div class="reglages">
+          <label class="choix-voix" title="La voix se choisit avant l'appel : raccrochez, changez, relancez.">Voix <select id="voix"></select></label>
+          <div id="niveaux">
+            <span>Micro</span><meter id="niv-micro" min="0" max="1" value="0"></meter>
+            <span>Assistante</span><meter id="niv-voix" min="0" max="1" value="0"></meter>
+          </div>
+        </div>
+        <section id="erreur" class="erreur" hidden>
+          <strong id="erreur-titre"></strong>
+          <div id="erreur-action"></div>
+          <button id="btn-reessayer" class="bouton petit">Réessayer</button>
+        </section>
+      </section>
+
+      <section class="carte-blanche transcription">
+        <h2><span>Transcription</span></h2>
+        <div id="journal" class="journal"><p class="vide">La conversation s'affichera ici pendant l'appel.</p></div>
+      </section>
     </div>
-    <p id="diag" class="petit"></p>
-    <details><summary class="petit">Articles « à vérifier » (non vendus)</summary><ul id="a-verifier" class="petit"></ul></details>
-  </section>
-</div>
-<footer class="pied">Symp's · POC assistant vocal · la clé OpenAI reste sur le serveur</footer>
+
+    <aside class="colonne">
+      <section class="recu">
+        <h2>Ticket cuisine</h2>
+        <div id="ticket-etat" class="ticket-etat">En attente d'un appel</div>
+        <table id="panier"><thead><tr><th>Qté</th><th>Article</th><th>Sous-total</th></tr></thead><tbody></tbody>
+          <tfoot><tr><td colspan="2">Total</td><td id="panier-total" class="montant">0,00 €</td></tr></tfoot></table>
+        <a id="btn-tickets" class="lien-cuisine" href="/cuisine" target="_blank" rel="noopener">Voir les tickets →</a>
+      </section>
+      <p id="appel-infos" class="infos-appel"></p>
+
+      <section class="carte-blanche controle">
+        <h2><span>Contrôle après l'appel</span></h2>
+        <div class="kpis">
+          <div class="kpi"><h3>Attendu (Excel)</h3><div id="ctrl-attendu" class="kpi-montant">—</div>
+            <p class="petit">Rempli par « Vérifier une commande » (onglet Carte).</p></div>
+          <div class="kpi"><h3>Entendu</h3><div id="ctrl-entendu" class="kpi-montant">—</div>
+            <p id="ctrl-entendu-source" class="petit"></p>
+            <label class="petit">Montant entendu <input id="saisie-entendu" inputmode="decimal" placeholder="12,00" size="6"></label></div>
+          <div class="kpi"><h3>Ticket</h3><div id="ctrl-ticket" class="kpi-montant">—</div>
+            <p id="ctrl-ticket-num" class="petit"></p></div>
+        </div>
+        <ul id="ctrl-ecarts" class="ecarts"></ul>
+      </section>
+    </aside>
+  </div>
+</section>
+
+<!-- ======================================================== CARTE -->
+<section class="panneau" id="onglet-carte" hidden>
+  <div class="titre-page"><h1>Carte</h1></div>
+  <div class="disposition">
+    <div class="colonne">
+      <section class="carte-blanche">
+        <h2><span>Articles vendus par l'assistante</span></h2>
+        <div id="carte-liste" class="carte-liste"></div>
+      </section>
+    </div>
+    <aside class="colonne">
+      <details class="carte-blanche" id="verif">
+        <summary><h2><span>Vérifier une commande</span></h2></summary>
+        <p class="petit">Ces choix restent sur cet écran : ils ne remplissent pas le panier vocal, ne sont pas envoyés au modèle et ne créent aucun ticket.</p>
+        <div class="ligne-verif">
+          <select id="v-article"></select>
+          <select id="v-variante"></select>
+          <span id="v-options"></span>
+          <select id="v-choix" hidden></select>
+          <label>Qté <input id="v-qte" type="number" min="1" max="20" value="1"></label>
+          <button id="v-ajouter" class="bouton petit">Ajouter</button>
+          <button id="v-vider" class="discret">Vider</button>
+        </div>
+        <table id="v-table"><thead><tr><th>Qté</th><th>Article</th><th>Prix unit.</th><th>Sous-total</th><th>Cellules Excel</th><th></th></tr></thead><tbody></tbody>
+          <tfoot><tr><td colspan="3">Total attendu</td><td id="v-total" class="montant">0,00 €</td><td colspan="2"></td></tr></tfoot></table>
+      </details>
+      <section class="carte-blanche">
+        <h2><span>Configuration</span></h2>
+        <ul id="config" class="liste-config"></ul>
+        <div class="actions">
+          <button id="btn-diag" class="discret">Vérifier la clé et les modèles (gratuit)</button>
+          <button id="btn-recharger" class="discret">Recharger la carte</button>
+        </div>
+        <p id="diag" class="petit"></p>
+        <details><summary class="petit">Articles « à vérifier » (non vendus)</summary><ul id="a-verifier" class="petit"></ul></details>
+      </section>
+    </aside>
+  </div>
+</section>
+
+<!-- ======================================================== TICKETS -->
+<section class="panneau" id="onglet-tickets" hidden>
+  <div class="titre-page"><h1>Tickets du jour</h1>
+    <a class="bouton bleu" href="/cuisine" target="_blank" rel="noopener">Ouvrir l'écran cuisine</a></div>
+  <div id="tickets" class="grille-tickets">Aucun ticket.</div>
+</section>
 </main>
 <script src="/static/app.js"></script>
 </body>
