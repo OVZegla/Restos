@@ -84,6 +84,7 @@ class Config:
     max_appels: int = 2
     duree_max_s: int = 300
     raccrocher_apres_confirmation: bool = True
+    recap_final: bool = True
     base_api: str = "https://api.openai.com"
     tarifs: dict = field(default_factory=dict)
 
@@ -108,6 +109,7 @@ class Config:
             max_appels=int(env.get("MAX_APPELS_SIMULTANES") or 2),
             duree_max_s=int(env.get("DUREE_MAX_APPEL_S") or 300),
             raccrocher_apres_confirmation=(env.get("RACCROCHER_APRES_CONFIRMATION") or "1").strip() not in ("0", "non", "false"),
+            recap_final=(env.get("RECAP_FINAL") or "1").strip().lower() not in ("0", "non", "false"),
             base_api=(env.get("OPENAI_BASE_URL") or "https://api.openai.com").rstrip("/"),
             tarifs=tarifs,
         )
@@ -246,7 +248,7 @@ class Appel:
         self.canal = canal
         self.moteur = MoteurCommande(call_id, canal, catalogue, client=client,
                                      transfert_possible=bool(gestion.cfg.cible_transfert),
-                                     tarifs=gestion.cfg.tarifs)
+                                     tarifs=gestion.cfg.tarifs, recap_final=gestion.cfg.recap_final)
         self.statut = "connexion"  # connexion | ecoute | client_parle | reflexion | assistante_parle | termine | erreur
         self.erreur: dict | None = None
         self.ws: aiohttp.ClientWebSocketResponse | None = None
@@ -340,7 +342,9 @@ class Appel:
                 and not self._fin_programmee:
             rid = evt.get("response_id") or (evt.get("response") or {}).get("id")
             r = self.moteur.reponses.get(rid) or {}
-            if r.get("role") == "final" and r.get("statut") == "completed" and (
+            apres = (r.get("role") or "").startswith("final") or (
+                self.moteur.confirme_le is not None and (r.get("cree") or 0) >= self.moteur.confirme_le)
+            if apres and r.get("statut") in ("completed", None) and not r.get("interrompue") and (
                     typ == "output_audio_buffer.stopped" or not self.moteur.buffer_audio_observe):
                 self._fin_programmee = True
                 asyncio.get_running_loop().call_later(1.5, lambda: asyncio.ensure_future(

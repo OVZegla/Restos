@@ -74,22 +74,37 @@ try {
   e = await silence(30000, "fin salutation");
   log("ASSISTANTE >", e.journal.filter((j) => j.role === "assistante").map((j) => j.texte).join(" | "));
   if (scenario === "commande") {
+    // Le client répond à ce que l'assistante attend, jusqu'à la phrase de fin.
+    const derniere = (x) => (x.journal.filter((j) => j.role === "assistante").pop() || {}).texte || "";
+    const repondre = async (x) => {
+      const t = derniere(x).toLowerCase();
+      if (/coca|fanta|sprite/.test(t)) return dire("coca");
+      if (/avec ceci \?/.test(t) && !/boisson|dessert|frite/.test(t)) return dire("cest_tout");
+      return dire("non_merci");
+    };
     await dire("p1");
-    // attendre que le récapitulatif soit en cours de lecture, puis couper la parole
-    e = await attendre((x) => x.recap && x.statut === "assistante_parle", 45000, "lecture du récapitulatif");
-    log("PANIER après tour 1 :", resume(e), "| recap :", e.recap.texte);
-    await page.waitForTimeout(1500);
-    await dire("p2");
-    e = await silence(60000, "après correction");
-    log("PANIER après correction :", resume(e), "| recap :", e.recap && e.recap.texte, "complet:", e.recap && e.recap.complet);
-    for (let i = 0; i < 3 && !(e.recap && e.recap.complet && e.recap.version === e.panier.version); i++) {
-      // pas de récapitulatif à jour : elle vient sans doute de faire une proposition (sauce pour la frite…)
-      log("… pas de récapitulatif à jour, je réponds « non merci »");
-      await dire("non_merci"); e = await silence(45000, "après non merci");
+    e = await silence(60000, "réponse tour 1");
+    log("PANIER après tour 1 :", resume(e));
+    let coupe = false;
+    for (let i = 0; i < 6 && !e.ticket; i++) {
+      await repondre(e);
+      // couper la phrase de fin une fois, pour vérifier qu'aucun ticket ne part
+      if (!coupe) {
+        try {
+          e = await attendre((x) => x.recap && x.statut === "assistante_parle", 15000, "phrase de fin");
+          log("PHRASE DE FIN :", e.recap.texte);
+          await page.waitForTimeout(1500);
+          await dire("p2");
+          coupe = true;
+          e = await silence(60000, "après correction");
+          log("PANIER après correction :", resume(e), "| ticket :", !!e.ticket);
+          continue;
+        } catch { /* pas encore la fin : nouvelle question */ }
+      }
+      e = await silence(45000, "réponse");
     }
-    await dire("p3");
     e = await attendre((x) => x.ticket, 40000, "ticket");
-    e = await silence(40000, "annonce finale");
+    e = await silence(40000, "au revoir");
   } else if (scenario === "abandon") {
     await dire("p1");
     e = await silence(60000, "réponse tour 1");

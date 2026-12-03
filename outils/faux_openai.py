@@ -200,19 +200,19 @@ async def scenario_demo(c: Canal):
     await asyncio.sleep(0.3)
     await c.reponse_vocale("r0", "Bonjour, ici l'assistante IA de Chez Toto. Qu'est-ce que je vous prépare ?")
     await asyncio.sleep(0.5)
-    await c.client_dit("u1", "Je vais prendre un cheese burger sauce andalouse et deux canettes. Combien ça fait ?")
+    await c.client_dit("u1", "Je vais prendre un cheese burger sauce andalouse et deux canettes coca.")
     await c.appels_outils("r1", [("c1", "ajouter_article", {"article_id": "POC-013", "quantite": 1, "choix": {"sauce": "Andalouse"}}),
-                                 ("c2", "ajouter_article", {"article_id": "POC-053", "quantite": 2}),
-                                 ("c3", "preparer_recapitulatif", {})])
-    rc = await c.attendre(lambda e: e.get("type") == "response.create")
-    await c.reponse_vocale("r2", "Un Cheese Burger et deux canettes. Total : 9 euros. Je valide la commande ?",
-                           metadata=(rc.get("response") or {}).get("metadata"))
+                                 ("c2", "ajouter_article", {"article_id": "POC-053", "quantite": 2, "choix": {"parfum": "Coca"}})])
+    await c.attendre(lambda e: e.get("type") == "response.create")
+    await c.reponse_vocale("r2", c.sorties_outils()["c2"]["dire"])  # « Oui, pas de problème. Vous le voulez en américain ? »
     await asyncio.sleep(0.5)
-    await c.client_dit("u2", "Oui c'est bon.")
-    await c.appels_outils("r3", [("c4", "confirmer_commande", {})])
-    rc = await c.attendre(lambda e: e.get("type") == "response.create")
-    await c.reponse_vocale("r4", "C'est noté ! Numéro de retrait 1, total 9 euros, à payer au retrait. Bonne journée !",
-                           metadata=(rc.get("response") or {}).get("metadata"))
+    await c.client_dit("u2", "Non merci.")
+    await c.reponse_vocale("r3", "Avec ceci ?")
+    await asyncio.sleep(0.5)
+    await c.client_dit("u3", "C'est tout.")
+    await c.appels_outils("r4", [("c3", "terminer_commande", {})])
+    rc = await c.attendre(lambda e: e.get("type") == "response.create" and e.get("response"))
+    await c.reponse_vocale("r5", c.sorties_outils()["c3"]["dire"], metadata=(rc.get("response") or {}).get("metadata"))
 
 
 if __name__ == "__main__":

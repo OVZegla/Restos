@@ -17,6 +17,8 @@ OPENAI_API_KEY=
 # SAUCE_CATEGORIES=Sandwichs,Hamburgers,Burgers,Tacos,Kebabs,Américains,Naans
 # Articles de ces rubriques sans sauce (expression régulière sur le nom, sans accents) :
 # SAUCE_EXCLURE=nutella|chocolat|confiture|sucre
+# Parfums demandés pour l'article « Canettes » (vide = pas de question) :
+# CANETTES=Coca,Fanta,Sprite,Eau
 
 # --- Téléphone (Twilio -> OpenAI SIP) : facultatif ---
 # Secret de signature du webhook (platform.openai.com > Settings > Project > Webhooks), commence par whsec_
@@ -34,5 +36,7 @@ OPENAI_API_KEY=
 # DUREE_MAX_APPEL_S=300
 # Téléphone : raccrocher automatiquement après l'au revoir d'une commande confirmée (1 = oui)
 # RACCROCHER_APRES_CONFIRMATION=1
+# Phrase de fin avec le récapitulatif des articles (1) ou seulement le total (0)
+# RECAP_FINAL=1
 # PORT=8080
 # PORT_WEBHOOK=8081

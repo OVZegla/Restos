@@ -181,46 +181,68 @@ def test_propositions_commerciales_une_fois(catalogue, dossier_fictif):
         await _dire(m, "u1", "Un burger maison seul, sauce andalouse.")
         s = await _outils(m, "r1", [("c1", "ajouter_article", {"article_id": "BURGER", "quantite": 1, "variante": "seul",
                                                                "choix": {"sauce": "andalouse"}})])
-        prop = _res(s, "c1")["a_proposer"]
-        assert prop == "Je vous le fais en menu ? C'est 3 euros de plus."
-        assert "9,50 €" in _res(s, "c1")["details_proposition"]
-        # deuxième burger seul : le menu n'est pas reproposé, mais frites + boisson oui
-        s = await _outils(m, "r2", [("c2", "ajouter_article", {"article_id": "BURGER", "quantite": 1, "variante": "seul",
+        r = _res(s, "c1")
+        assert r["dire"] == "Oui, pas de problème. Vous le prenez en menu ?"
+        assert "9,50 €" in r["infos_si_le_client_demande"] and "ligne=1" in r["si_oui"]
+        assert [x["dire"] for x in r["si_non"]] == ["Avec ceci, une boisson ?", "Avec ceci ?"]
+        await _lire(m, "r2", "Oui, pas de problème. Vous le prenez en menu ?")
+        await _dire(m, "u2", "Non merci.")
+        await _lire(m, "r3", "Avec ceci, une boisson ?")
+        await _dire(m, "u3", "Non, mais un deuxième burger ketchup.")
+        # deuxième burger : ni menu ni boisson reproposés (déjà dits), on passe à « Avec ceci ? »
+        s = await _outils(m, "r4", [("c2", "ajouter_article", {"article_id": "BURGER", "quantite": 1, "variante": "seul",
                                                                "choix": {"sauce": "ketchup"}})])
-        prop = _res(s, "c2")["a_proposer"]
-        assert prop == "Avec ceci, une frite et une boisson ?"
-        assert "Frite 2,50 €" in _res(s, "c2")["details_proposition"]
-        # mitraillette : rien de plus à proposer (déjà proposé)
-        s = await _outils(m, "r3", [("c3", "ajouter_article", {"article_id": "MITRAILLETTE", "quantite": 1,
-                                                               "choix": {"viande": "steak", "sauce": "samourai"}})])
-        assert "a_proposer" not in _res(s, "c3")
+        assert _res(s, "c2")["dire"] == "Très bien. Avec ceci ?" and "si_non" not in _res(s, "c2")
         # frites ajoutées : proposition de sauce (payante, article de la carte)
-        s = await _outils(m, "r4", [("c4", "ajouter_article", {"article_id": "FRITE", "quantite": 1, "variante": "grande",
+        s = await _outils(m, "r5", [("c4", "ajouter_article", {"article_id": "FRITE", "quantite": 1, "variante": "grande",
                                                                "en_plus_du_menu": True})])
-        assert _res(s, "c4")["a_proposer"] == "Une sauce avec la frite ? C'est 50 centimes."
-        # récapitulatif : la boisson a déjà été proposée, pas de dessert disponible -> récapitulatif direct
-        s = await _outils(m, "r5", [("c5", "preparer_recapitulatif", {})])
-        assert _res(s, "c5")["texte_a_lire"].startswith("1 Burger maison seul (sauce andalouse)")
+        assert _res(s, "c4")["dire"] == "Très bien. Une sauce avec la frite ?"
+        assert "50 centimes" in _res(s, "c4")["infos_si_le_client_demande"]
+        # fin : boisson déjà proposée, pas de dessert disponible -> phrase de fin directe
+        s = await _outils(m, "r6", [("c5", "terminer_commande", {})])
+        assert _res(s, "c5")["dire"] == ("Parfait ! 1 Burger maison seul sauce andalouse, 1 Burger maison seul sauce "
+                                         "ketchup et 1 Frite grande. Ça fera 16 euros 50 à régler au retrait. À bientôt !")
 
     lancer(scenario())
 
 
-def test_proposition_avant_recapitulatif(catalogue, dossier_fictif):
+def test_sauce_demandee_sans_liste_et_une_seule_question(catalogue, dossier_fictif):
+    async def scenario():
+        m = MoteurCommande("appel-q", "navigateur", catalogue, horloge=Horloge())
+        await _dire(m, "u1", "Un burger maison seul et une canette.")
+        s = await _outils(m, "r1", [("c1", "ajouter_article", {"article_id": "BURGER", "quantite": 1, "variante": "seul"}),
+                                    ("c2", "ajouter_article", {"article_id": "CANETTE", "quantite": 1})])
+        r1, r2 = _res(s, "c1"), _res(s, "c2")
+        assert r1["dire"] == "Oui, pas de problème. Et la sauce pour le Burger maison ?"
+        assert "andalouse" not in r1["dire"] and "possibles" not in r1
+        assert "dire" not in r2 and r2["question_suivante"] == "Cola, orange ou citron ?"
+        await _dire(m, "u2", "Andalouse, et un coca.")
+        s = await _outils(m, "r2", [("c3", "ajouter_article", {"article_id": "BURGER", "quantite": 1, "variante": "seul",
+                                                               "sauce": "andalouse"}),
+                                    ("c4", "ajouter_article", {"article_id": "CANETTE", "quantite": 1, "choix": "cola"})])
+        # réponse à la question : on enchaîne sans « très bien », directement sur la proposition
+        assert _res(s, "c4")["dire"] == "Vous le prenez en menu ?" or _res(s, "c4")["dire"].startswith("Pour le Burger")
+
+    lancer(scenario())
+
+
+def test_derniere_proposition_avant_la_fin(catalogue, dossier_fictif):
     async def scenario():
         cat = json.loads(json.dumps(catalogue))
         next(a for a in cat["articles"] if a["id"] == "GAUFRE")["disponible"] = True
         m = MoteurCommande("appel-d", "navigateur", cat, horloge=Horloge())
         await _dire(m, "u1", "Une petite frite, c'est tout.")
-        s = await _outils(m, "r1", [("c1", "ajouter_article", {"article_id": "FRITE", "quantite": 1, "variante": "petite"}),
-                                    ("c2", "preparer_recapitulatif", {})])
+        s = await _outils(m, "r1", [("c2", "terminer_commande", {}),
+                                    ("c1", "ajouter_article", {"article_id": "FRITE", "quantite": 1, "variante": "petite"})])
+        assert "dire" not in _res(s, "c1")  # pas de « sauce avec la frite ? » : le client a dit c'est tout
         r = _res(s, "c2")
-        assert "texte_a_lire" not in r and r["a_proposer"] == "Une boisson ou un petit dessert avec ça ?"
-        assert "Gaufre au sucre 3,00 €" in r["details_proposition"]
-        assert _meta(s) is None and m.recap is None  # pas de récapitulatif à confirmer
+        assert r["pas_encore_fini"] and r["dire"] == "Avec ceci, je vous propose une boisson ou un dessert ?"
+        assert "Gaufre au sucre 3,00 €" in r["infos_si_le_client_demande"]
+        assert _meta(s) is None and m.recap is None
         await _dire(m, "u2", "Non merci.")
-        s = await _outils(m, "r2", [("c3", "preparer_recapitulatif", {})])
-        assert _res(s, "c3")["texte_a_lire"] == "1 Frite petite. Total : 2 euros 50."
-        assert _meta(s) == {"symps": f"recap-{m.panier.version}"}
+        s = await _outils(m, "r2", [("c3", "terminer_commande", {})])
+        assert _res(s, "c3")["dire"] == "Parfait ! 1 Frite petite. Ça fera 2 euros 50 à régler au retrait. À bientôt !"
+        assert _meta(s) == {"symps": f"final-{m.panier.version}"}
 
     lancer(scenario())
 
@@ -312,99 +334,107 @@ def _res(sorties, call_id):
     raise AssertionError(call_id)
 
 
-def test_scenario_complet_interruption_correction_confirmation(catalogue, dossier_fictif):
+def test_scenario_complet_interruption_correction_fin(catalogue, dossier_fictif):
     async def scenario():
         m = MoteurCommande("appel-1", "navigateur", catalogue, horloge=Horloge())
         # Tour 1 : deux articles en une phrase + demande du total
         await _dire(m, "u1", "Un burger maison et deux canettes cola. Combien ça fait ?")
         s = await _outils(m, "r1", [("c1", "ajouter_article", {"article_id": "BURGER", "quantite": 1, "variante": "seul", "choix": {"sauce": "andalouse"}}),
                                     ("c2", "ajouter_article", {"article_id": "CANETTE", "quantite": 2, "choix": "cola"}),
-                                    ("c3", "preparer_recapitulatif", {})])
-        assert _res(s, "c3")["texte_a_lire"].endswith("Total : 10 euros 10.")
+                                    ("c3", "voir_panier", {})])
+        assert _res(s, "c3")["dire"] == "Pour l'instant, ça fait 10 euros 10."
+        assert "dire" not in _res(s, "c2")
+        await _dire(m, "u2", "Non c'est tout.")
+        s = await _outils(m, "r2", [("c4", "terminer_commande", {})])
+        assert _res(s, "c4")["dire"].endswith("Ça fera 10 euros 10 à régler au retrait. À bientôt !")
         meta = _meta(s)
-        assert meta == {"symps": f"recap-{m.panier.version}"}
-        # Le récapitulatif est interrompu : aucune confirmation possible
-        await _lire(m, "r2", "Un burger maison seul et deux canettes…", metadata=meta, couper="u2")
-        assert m.recap["interrompu"] and not m.recap["complet"]
-        await m.recevoir(ev("input_audio_buffer.speech_stopped", item_id="u2"))
-        await m.recevoir(ev("conversation.item.input_audio_transcription.completed", item_id="u2",
+        assert meta == {"symps": f"final-{m.panier.version}"}
+        # La phrase de fin est coupée par une correction : pas de ticket
+        await _lire(m, "r3", "Parfait ! 1 Burger maison seul…", metadata=meta, couper="u3")
+        await m.recevoir(ev("input_audio_buffer.speech_stopped", item_id="u3"))
+        await m.recevoir(ev("conversation.item.input_audio_transcription.completed", item_id="u3",
                             transcript="Attendez, finalement une seule canette et ajoutez une grande frite."))
-        s = await _outils(m, "r3", [("c4", "confirmer_commande", {})])
-        assert _res(s, "c4")["ok"] is False
+        assert m.recap["interrompu"] and not m.recap["complet"] and m.etat == "en_cours"
         assert cuisine.ticket_par_appel("appel-1") is None
-        # Correction appliquée, nouveau récapitulatif lu en entier
-        s = await _outils(m, "r4", [("c5", "modifier_ligne", {"ligne": 2, "quantite": 1}),
-                                    ("c6", "ajouter_article", {"article_id": "FRITE", "quantite": 1, "variante": "grande"}),
-                                    ("c7", "preparer_recapitulatif", {})])
+        # terminer sans appliquer la correction : refusé
+        s = await _outils(m, "r4", [("c5", "terminer_commande", {})])
+        assert _res(s, "c5")["ok"] is False and "changement" in _res(s, "c5")["erreur"]
+        # correction appliquée puis fin dans la même réponse
+        s = await _outils(m, "r5", [("c6", "modifier_ligne", {"ligne": 2, "quantite": 1}),
+                                    ("c7", "ajouter_article", {"article_id": "FRITE", "quantite": 1, "variante": "grande"}),
+                                    ("c8", "terminer_commande", {})])
         assert m.panier.total() == 650 + 180 + 350
-        await _lire(m, "r5", "Un burger maison seul, une canette et une grande frite. Total : 11 euros 80. Je valide ?",
-                    metadata=_meta(s))
-        assert m.recap["complet"]
-        # « Oui, mais… » = correction, pas de ticket
-        await _dire(m, "u3", "Oui, mais enlevez la frite.")
-        s = await _outils(m, "r6", [("c8", "confirmer_commande", {})])
-        assert _res(s, "c8")["ok"] is False and "changement" in _res(s, "c8")["erreur"]
-        s = await _outils(m, "r7", [("c9", "retirer_ligne", {"ligne": 3}), ("c10", "preparer_recapitulatif", {})])
-        await _lire(m, "r8", "Un burger maison seul et une canette. Total : 8 euros 30. Je valide ?", metadata=_meta(s))
-        # Confirmer dans le même tour que le récapitulatif : refusé (pas de nouveau tour)
-        s = await _outils(m, "r9", [("c11", "confirmer_commande", {})])
-        assert _res(s, "c11")["ok"] is False
-        # Oui clair dans un nouveau tour
-        await _dire(m, "u4", "Oui c'est parfait.")
-        s = await _outils(m, "r10", [("c12", "confirmer_commande", {})])
-        r = _res(s, "c12")
-        assert r["ok"] is True and r["numero_retrait"] == 1 and r["total"] == "8 euros 30"
-        await _lire(m, "r11", "C'est noté, numéro 1, total 8 euros 30, à payer au retrait.", metadata=_meta(s))
+        fin = _res(s, "c8")["dire"]
+        assert fin == ("Parfait ! 1 Burger maison seul sauce andalouse, 1 Canette cola et 1 Frite grande. "
+                       "Ça fera 11 euros 80 à régler au retrait. À bientôt !")
+        # Phrase de fin jouée en entier : ticket en cuisine
+        await _lire(m, "r6", fin, metadata=_meta(s))
         t = cuisine.ticket_par_appel("appel-1")
-        assert t["total"] == 830 and [(l["quantite"], l["article_id"]) for l in t["lignes"]] == [(1, "BURGER"), (1, "CANETTE")]
-        assert m.montant_entendu()["montant"] == 830 and m.montant_entendu()["source"] == "réponse finale"
-        # Après confirmation : plus de modification
-        s = await _outils(m, "r12", [("c13", "ajouter_article", {"article_id": "EAU", "quantite": 1})])
-        assert _res(s, "c13")["ok"] is False
-        # Doublons : même event_id ignoré ; même call_id non ré-exécuté ; nouvelle confirmation idempotente
-        evt = ev("response.done", event_id="dup-1", response={"id": "r13", "status": "completed", "output": [
-            {"type": "function_call", "call_id": "c14", "name": "confirmer_commande", "arguments": "{}"}]})
+        assert m.etat == "confirme" and t["total"] == 1180
+        assert [(l["quantite"], l["article_id"]) for l in t["lignes"]] == [(1, "BURGER"), (1, "CANETTE"), (1, "FRITE")]
+        assert m.montant_entendu()["montant"] == 1180 and m.montant_entendu()["source"] == "réponse finale"
+        # Après la fin : plus de modification
+        s = await _outils(m, "r7", [("c9", "ajouter_article", {"article_id": "EAU", "quantite": 1})])
+        assert _res(s, "c9")["ok"] is False
+        # Doublons : même event_id ignoré ; même call_id non ré-exécuté ; fin idempotente
+        evt = ev("response.done", event_id="dup-1", response={"id": "r8", "status": "completed", "output": [
+            {"type": "function_call", "call_id": "c10", "name": "terminer_commande", "arguments": "{}"}]})
         s1 = await m.recevoir(evt)
         s2 = await m.recevoir(dict(evt))
-        assert s2 == [] and _res(s1, "c14")["deja_enregistree"] is True
+        assert s2 == [] and _res(s1, "c10")["deja_enregistree"] is True
         assert len(cuisine.tickets()) == 1
         assert m.cout_usd() >= 0
 
     lancer(scenario())
 
 
-def test_raccrocher_avant_confirmation_et_nouvel_appel_vide(catalogue, dossier_fictif):
+def test_merci_par_dessus_l_au_revoir(catalogue, dossier_fictif):
     async def scenario():
-        m = MoteurCommande("appel-a", "navigateur", catalogue, horloge=Horloge())
-        await _dire(m, "u1", "Une eau")
-        await _outils(m, "r1", [("c1", "ajouter_article", {"article_id": "EAU", "quantite": 1}),
-                                ("c2", "preparer_recapitulatif", {})])
-        m.terminer("raccroché")
-        assert m.etat == "abandonne"
-        s = await _outils(m, "r2", [("c3", "confirmer_commande", {})])
-        assert _res(s, "c3")["ok"] is False
-        m2 = MoteurCommande("appel-b", "navigateur", catalogue, horloge=Horloge())
-        assert m2.panier.lignes == [] and m2.panier.total() == 0
+        m = MoteurCommande("appel-m", "navigateur", catalogue, horloge=Horloge())
+        await _dire(m, "u1", "Une eau, c'est tout.")
+        s = await _outils(m, "r1", [("c1", "ajouter_article", {"article_id": "EAU", "quantite": 1}),
+                                    ("c2", "terminer_commande", {})])
+        await _lire(m, "r2", "Parfait ! 1 Eau plate…", metadata=_meta(s), couper="u2")
         assert cuisine.tickets() == []
+        await m.recevoir(ev("conversation.item.input_audio_transcription.completed", item_id="u2",
+                            transcript="Merci, au revoir !"))
+        assert m.etat == "confirme" and len(cuisine.tickets()) == 1
 
     lancer(scenario())
 
 
-def test_transcription_absente_ou_reponse_floue(catalogue, dossier_fictif):
+def test_raccrocher_avant_la_fin_et_nouvel_appel_vide(catalogue, dossier_fictif):
+    async def scenario():
+        m = MoteurCommande("appel-a", "navigateur", catalogue, horloge=Horloge())
+        await _dire(m, "u1", "Une eau, c'est tout")
+        s = await _outils(m, "r1", [("c1", "ajouter_article", {"article_id": "EAU", "quantite": 1}),
+                                    ("c2", "terminer_commande", {})])
+        m.terminer("raccroché")  # raccroche avant d'avoir entendu la phrase de fin
+        assert m.etat == "abandonne"
+        await _lire(m, "r2", "Parfait ! 1 Eau plate 50 cl. Ça fera 1 euro 80…", metadata=_meta(s))
+        assert cuisine.tickets() == []
+        m2 = MoteurCommande("appel-b", "navigateur", catalogue, horloge=Horloge())
+        assert m2.panier.lignes == [] and m2.panier.total() == 0
+
+    lancer(scenario())
+
+
+def test_bruit_sans_paroles_coupe_la_reponse(catalogue, dossier_fictif):
     async def scenario():
         m = MoteurCommande("appel-t", "navigateur", catalogue, horloge=Horloge())
-        m.ATTENTE_TRANSCRIPTION_S = 0.2
-        await _dire(m, "u1", "Une eau")
-        s = await _outils(m, "r1", [("c1", "ajouter_article", {"article_id": "EAU", "quantite": 1}),
-                                    ("c2", "preparer_recapitulatif", {})])
-        await _lire(m, "r2", "Une eau plate. Total : 1 euro 80. Je valide ?", metadata=_meta(s))
-        await _dire(m, "u2", None)  # transcription jamais reçue
-        s = await _outils(m, "r3", [("c3", "confirmer_commande", {})])
-        assert _res(s, "c3")["ok"] is False and "transcription" in _res(s, "c3")["erreur"]
-        await m.recevoir(ev("conversation.item.input_audio_transcription.completed", item_id="u2", transcript="Euh…"))
-        s = await _outils(m, "r4", [("c4", "confirmer_commande", {})])
-        assert _res(s, "c4")["ok"] is False
-        assert cuisine.tickets() == []
+        await m.recevoir(ev("input_audio_buffer.speech_started", item_id="u1"))
+        await m.recevoir(ev("input_audio_buffer.speech_stopped", item_id="u1"))
+        await m.recevoir(ev("response.created", response={"id": "r1"}))
+        await m.recevoir(ev("output_audio_buffer.started", response_id="r1"))
+        s = await m.recevoir(ev("conversation.item.input_audio_transcription.completed", item_id="u1", transcript=" … "))
+        assert s == [{"type": "response.cancel", "response_id": "r1"}, {"type": "output_audio_buffer.clear"}]
+        assert not any(j["role"] == "client" for j in m.journal)
+        # une vraie phrase ne coupe rien
+        await m.recevoir(ev("input_audio_buffer.speech_started", item_id="u2"))
+        await m.recevoir(ev("input_audio_buffer.speech_stopped", item_id="u2"))
+        await m.recevoir(ev("response.created", response={"id": "r2"}))
+        s = await m.recevoir(ev("conversation.item.input_audio_transcription.completed", item_id="u2", transcript="Une eau"))
+        assert s == []
 
     lancer(scenario())
 
@@ -596,25 +626,24 @@ def test_parcours_navigateur_complet_via_faux_openai(dossier_fictif):
             session = faux.requetes[0][2]
             assert session["model"] == "gpt-realtime-2.1-mini" and session["audio"]["output"]["voice"] == "marin"
             assert session["audio"]["input"]["transcription"]["model"] == "gpt-transcribe"
-            assert {t["name"] for t in session["tools"]} >= {"ajouter_article", "confirmer_commande"}
+            assert {t["name"] for t in session["tools"]} >= {"ajouter_article", "terminer_commande"}
             canal = faux.canaux["rtc_test_1"]
             await asyncio.wait_for(canal.connecte.wait(), 3)
             await canal.reponse_vocale("r0", "Bonjour, ici l'assistante IA de Friterie de la Place.")
             await canal.client_dit("u1", "Deux grandes frites et une eau.")
             await canal.appels_outils("r1", [("c1", "ajouter_article", {"article_id": "FRITE", "quantite": 2, "variante": "grande"}),
-                                             ("c2", "ajouter_article", {"article_id": "EAU", "quantite": 1}),
-                                             ("c3", "preparer_recapitulatif", {})])
+                                             ("c2", "ajouter_article", {"article_id": "EAU", "quantite": 1})])
             rc = await canal.attendre(lambda e: e.get("type") == "response.create")
             et = await (await client.get(f"/api/appels/{appel_id}", headers=_h())).json()
             assert et["panier"]["total"] == 880 and et["statut"] in ("ecoute", "reflexion", "assistante_parle", "client_parle")
-            await canal.reponse_vocale("r2", "Deux grandes frites et une eau plate. Total : 8 euros 80. Je valide ?",
-                                       metadata=rc["response"]["metadata"])
-            await canal.client_dit("u2", "Oui, je confirme.")
-            await canal.appels_outils("r3", [("c4", "confirmer_commande", {})])
-            rc = await canal.attendre(lambda e: e.get("type") == "response.create")
-            await canal.reponse_vocale("r4", "C'est noté, numéro 1, total 8 euros 80.", metadata=rc["response"]["metadata"])
+            assert canal.sorties_outils()["c2"]["dire"] == "Oui, pas de problème. Une sauce avec la frite ?"
+            await canal.reponse_vocale("r2", "Oui, pas de problème. Une sauce avec la frite ?")
+            await canal.client_dit("u2", "Non merci, c'est tout.")
+            await canal.appels_outils("r3", [("c4", "terminer_commande", {})])
+            rc = await canal.attendre(lambda e: e.get("type") == "response.create" and e.get("response"))
+            await canal.reponse_vocale("r4", canal.sorties_outils()["c4"]["dire"], metadata=rc["response"]["metadata"])
             # le même response.done rejoué ne crée rien de plus
-            await canal.appels_outils("r3", [("c4", "confirmer_commande", {})])
+            await canal.appels_outils("r3", [("c4", "terminer_commande", {})])
             await asyncio.sleep(0.2)
             tk = await (await client.get("/api/tickets", headers=_h())).json()
             assert len(tk["tickets"]) == 1 and tk["tickets"][0]["total"] == 880
@@ -788,21 +817,12 @@ def test_telephone_raccroche_apres_au_revoir(dossier_fictif):
             await canal.attendre(lambda e: e.get("type") == "response.create")
             await canal.client_dit("u1", "Une eau, c'est tout.")
             await canal.appels_outils("r1", [("c1", "ajouter_article", {"article_id": "EAU", "quantite": 1}),
-                                             ("c2", "preparer_recapitulatif", {})])
+                                             ("c2", "terminer_commande", {})])
             rc = await canal.attendre(lambda e: e.get("type") == "response.create" and e.get("response"))
-            r1 = canal.sorties_outils()["c2"]
-            if "a_proposer" in r1:  # boisson déjà là ; pas de dessert disponible : récapitulatif direct
-                raise AssertionError(r1)
-            await canal.reponse_vocale("r2", "Une eau plate. Total : 1 euro 80. Je valide ?",
-                                       metadata=rc["response"]["metadata"])
-            await asyncio.sleep(0.2)
-            await canal.client_dit("u2", "Oui, c'est bon.")
-            await canal.appels_outils("r3", [("c3", "confirmer_commande", {})])
-            rc = await canal.attendre(lambda e: e.get("type") == "response.create" and
-                                      (e.get("response") or {}).get("metadata", {}).get("symps") == "final")
+            fin = canal.sorties_outils()["c2"]["dire"]
+            assert fin == "Parfait ! 1 Eau plate 50 cl. Ça fera 1 euro 80 à régler au retrait. À bientôt !"
             assert not faux.actions("hangup")
-            await canal.reponse_vocale("r4", "C'est noté, numéro 1, 1 euro 80 au retrait. Au revoir !",
-                                       metadata=rc["response"]["metadata"])
+            await canal.reponse_vocale("r2", fin, metadata=rc["response"]["metadata"])
             await asyncio.sleep(2.2)
             assert len(faux.actions("hangup")) == 1 and len(cuisine.tickets()) == 1
         finally:

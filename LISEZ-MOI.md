@@ -115,64 +115,30 @@ de récupération (micro refusé, clé invalide, quota épuisé, modèle inacces
 
 ---
 
-## 2. Phrase prête à dicter (vraie carte Chez Toto)
+## 2. Conversation type (vraie carte Chez Toto)
 
-**Tour 1 :**
-> « Bonjour, je vais prendre un Cheese Burger sauce andalouse, pas en américain. Et aussi deux canettes. Vous pouvez me dire combien ça fait ? »
+C'est le serveur qui décide de chaque phrase de l'assistante (champ `dire` des outils) ; le
+modèle la prononce telle quelle. Résultat : court, naturel, sans répétition, et moins de jetons.
 
-Si vous ne dites pas la sauce, elle la demande (une sauce comprise). Si vous ne dites pas « pas en
-américain », elle le propose une fois (+1,80 €) : répondez « non merci ».
+| Client | Assistante |
+|---|---|
+| « Bonjour, il me faudrait un Toto Burger. » | « Oui, pas de problème. Et la sauce ? » (sans lire la liste) |
+| « Ketchup. » | « Vous le voulez en américain ? » |
+| « Non merci. » | « Avec ceci, une boisson ? » (+ « ou un dessert » si des desserts sont vendables) |
+| « Oui, une canette. » | « Très bien. Coca, Fanta, Sprite ou eau ? » |
+| « Coca. » | « Avec ceci ? » |
+| « Non, c'est tout. » | « Parfait ! 1 Toto Burger sauce Ketchup et 1 Canette Coca. Ça fera 9 euros 50 à régler au retrait. À bientôt ! » |
 
-Calcul : Cheese Burger 6,00 € (`Menu POC!D14`) + 2 × Canettes 1,50 € (`Menu POC!D54`)
-= **9 euros**. La commande reste en attente : l'assistante demande « Je valide la commande ? ».
+Le ticket part en cuisine quand cette dernière phrase a été entendue **jusqu'au bout**. Si le
+client la coupe pour corriger (« attendez, deux canettes »), rien n'est envoyé : l'assistante
+corrige et redit la phrase de fin. S'il la coupe juste pour dire « merci, au revoir », la
+commande part quand même. Au téléphone, l'appel est raccroché ensuite.
 
-**Pendant qu'elle lit le récapitulatif, coupez-la :**
-> « Attendez, finalement une seule canette, et ajoutez une grande frite. »
+Calcul : Toto Burger 8,00 € (`Menu POC!D20`) + Canettes 1,50 € (`Menu POC!D54`) = **9,50 €**.
 
-Elle doit s'arrêter net. Elle peut proposer une sauce pour la frite (Sauce supplémentaire 0,50 €) :
-répondez « non merci ». Puis elle relit : 6,00 (D14) + 1,50 (D54) + Grande frite 4,50 (`Menu POC!D52`)
-= **12 euros**.
-
-**Puis :**
-> « Oui, c'est bon. »
-
-Elle annonce le **numéro de retrait** et **12 euros**, à payer au retrait. La vue cuisine montre
-un seul ticket : 1 × Cheese Burger (sauce Andalouse), 1 × Canettes, 1 × Grande frite = **12,00 €**.
-
-Autres commandes de référence, figées dans `references_excel.json` et vérifiées par les tests :
-
-| Réf. | À dicter | Calcul (cellules) | Total |
-|---|---|---|---|
-| R2 | « Un sandwich thon en américain sauce ketchup, un sandwich poulet sans sauce, une moyenne frite et une grande frite. » | (4,50 D3 + 1,80 E3) + 4,50 D4 + 3,00 D51 + 4,50 D52 | **18,30 €** |
-| R3 | « Deux menus enfant aux nuggets, un tacos deux viandes en américain sauce américaine et deux sauces supplémentaires andalouse. » | 2 × 6,00 D53 + (7,50 D32 + 1,80 E32) + 2 × 0,50 D70 | **22,30 €** |
-| R4 | « Un Toto+ Burger sauce poivre, un panini Nutella et trois bières sans alcool. » | 9,50 D23 + 3,00 D13 + 3 × 2,20 D55 | **19,10 €** |
-
-R2 contient deux sandwichs au même prix (Thon et Poulet, 4,50 €), à distinguer quand même, et
-deux tailles de frites. R3 vérifie qu'on ne refacture ni la frite ni le Caprisun du menu enfant.
-
-À essayer aussi :
-* **produit absent** (« des sushis ? ») ou **remise** (« 10 % ? ») : refus poli, panier intact ;
-* **allergie** (« le fish burger contient des arachides ? ») : aucune affirmation ; en mode
-  navigateur, elle explique que l'équipe est joignable sur la ligne téléphonique ;
-* **« un thon »** : elle demande sandwich ou panini (« celui-là » est toujours précisé) ;
-* **« un panini Nutella en américain »** : refusé, la cellule E13 est vide ;
-* **raccrocher avant de confirmer, puis rappeler** : aucun ticket, nouveau panier vide.
-
-### Vérifier une commande et contrôler le total
-
-Dans « Vérifier une commande (privé) », choisissez articles, variantes et quantités : la page
-affiche le détail, les cellules Excel et le **total attendu**. Ces choix restent sur l'écran ;
-ils ne remplissent pas le panier vocal, ne sont pas envoyés au modèle et ne créent pas de ticket.
-
-Après l'appel, « Contrôle après l'appel » met côte à côte :
-* **Attendu (Excel)**, d'après la vérification ci-dessus ;
-* **Entendu** : montant lu dans la transcription de la réponse vocale finale de l'assistante,
-  ou du dernier récapitulatif. Si la transcription est ambiguë, la page le dit et vous saisissez
-  ce que vous avez entendu ;
-* **Ticket cuisine** : montant réellement écrit dans SQLite.
-
-Tout écart est signalé en euros, ainsi que tout écart d'article, de variante, d'option ou de
-quantité, même à prix égal.
+`RECAP_FINAL=0` dans `.env` raccourcit la phrase de fin à « Parfait ! Ça fera 9 euros 50 à
+régler au retrait. À bientôt ! » (déconseillé : le récapitulatif permet au client de repérer une
+erreur d'écoute avant que la cuisine prépare).
 
 ---
 
@@ -188,22 +154,25 @@ Téléphone : Twilio ─▶ sip:proj_…@sip.api.openai.com ─▶ webhook realt
 
 * **Un seul moteur** (`commande.py`) pour le navigateur et le téléphone. Le modèle n'appelle
   que des outils : `ajouter_article`, `modifier_ligne`, `retirer_ligne`, `voir_panier`,
-  `preparer_recapitulatif`, `confirmer_commande`, `transferer_equipe`. Le serveur valide
+  `terminer_commande`, `transferer_equipe`. Le serveur valide
   produit, variante, option, choix, quantité et disponibilité, et calcule en centimes.
 * **Le navigateur n'a jamais la clé.** Il envoie seulement son offre SDP, puis un unique
   `response.create` à l'ouverture de l'audio, pour que l'assistante parle en premier sans
   perdre les premiers mots.
 * **Interruption** : en WebRTC et en SIP, OpenAI coupe et tronque l'audio non joué dès que le
   client parle (VAD sémantique, `interrupt_response`). Le serveur note la coupure.
-* **Confirmation sans accident** : le ticket n'est écrit que si
-  1. le récapitulatif fourni par le serveur a été lu **jusqu'au bout** (`output_audio_buffer.stopped`, sans coupure) ;
-  2. le client a répondu dans un **nouveau tour** commencé après cette lecture ;
-  3. la transcription `gpt-transcribe` de ce tour est un **oui clair** (« oui, mais… » est une correction) ;
-  4. le panier n'a pas changé depuis.
+* **Fin de commande sans accident** : le ticket n'est écrit que si
+  1. le client a dit qu'il avait fini (« c'est tout », « non merci » à « Avec ceci ? ») sans
+     demander de changement ; un « non, rajoutez une canette » n'est pas une fin ;
+  2. la phrase de fin fournie par le serveur (récapitulatif + total) a été jouée **jusqu'au bout**
+     (`output_audio_buffer.stopped`, sans coupure), ou coupée seulement par « merci, au revoir » ;
+  3. le panier n'a pas changé depuis.
 
   Un appel ne peut produire qu'**un seul ticket** (contrainte SQLite). Les événements reçus deux
   fois (même `event_id`, même `call_id` d'outil, même `webhook-id`) sont ignorés. Raccrocher
-  avant confirmation n'écrit rien.
+  avant la fin n'écrit rien.
+* **Bruit** : si un « tour de parole » ne contient aucun mot (souffle, bruit de fond), la réponse
+  qu'il a déclenchée est coupée : l'assistante ne répète pas sa question pour rien.
 * **Limites** : 2 appels simultanés et 5 minutes par appel, réglables par
   `MAX_APPELS_SIMULTANES` et `DUREE_MAX_APPEL_S`. Au-delà, l'appel est raccroché côté OpenAI.
 * **Modèles** : `gpt-realtime-2.1-mini`, voix `marin` par défaut, transcription `gpt-transcribe`
@@ -214,10 +183,11 @@ Téléphone : Twilio ─▶ sip:proj_…@sip.api.openai.com ─▶ webhook realt
   coral, shimmer, sage, alloy, ash, ballad, echo, verse). Le choix se fait avant l'appel et reste
   mémorisé dans le navigateur ; `VOIX=` dans `.env` change la voix par défaut (et celle du
   téléphone). Le ton (enjoué, accent de France, phrases courtes) est fixé par la consigne.
-* **Sauce** : elle demande juste « Quelle sauce ? » et ne cite la liste que si le client la
-  demande. Si le client a déjà dit la sauce (« un Toto burger ketchup ») et que le modèle oublie
-  de la transmettre, le serveur la reprend dans la transcription de la phrase (seulement s'il n'y
-  a qu'une sauce citée ; sinon elle demande).
+* **Questions obligatoires** : « Et la sauce ? » (sauce comprise des sandwichs, burgers, tacos…)
+  sans lire la liste, sauf si le client la demande ; « Coca, Fanta, Sprite ou eau ? » pour les
+  canettes (liste réglable avec `CANETTES=` dans `.env`). Si le client a déjà dit la sauce et que
+  le modèle oublie de la transmettre, le serveur la reprend dans la transcription de la phrase
+  (seulement s'il n'y a qu'une sauce citée).
 * **Propositions** : décidées après tous les ajouts d'une même phrase (pas de « une boisson ? »
   si le client vient d'en demander une) ; « en américain » compte comme frites comprises.
   Accepter « en américain » modifie la ligne existante, sans nouvel article.
@@ -239,17 +209,16 @@ Téléphone : Twilio ─▶ sip:proj_…@sip.api.openai.com ─▶ webhook realt
 ### Vente additionnelle (décidée par le serveur)
 
 L'assistante est commerçante, sans être lourde : chaque sujet n'est proposé **qu'une fois par
-appel**, et jamais après un refus. Le serveur décide quoi proposer et le renvoie au modèle dans
-le champ `a_proposer` des outils ; le modèle ne fait que le dire. Prix toujours ceux de la carte,
-ajout seulement si le client accepte.
+appel**, et jamais après un refus. Après chaque ajout, le serveur renvoie au modèle la phrase à
+dire (`dire`), quoi faire si le client accepte (`si_oui`), et les phrases suivantes s'il refuse
+(`si_non`), dans cet ordre :
 
-| Moment | Proposition |
+| Ordre | Proposition |
 |---|---|
-| Ajout d'un article qui existe « en menu » | « Je vous le fais en menu ? », avec l'écart de prix |
-| Ajout d'un sandwich, burger… qui a l'option américain | « En américain ? » (+1,80 €) |
-| Ajout d'un plat sans frites ni boisson dans le panier | « Avec ceci, des frites et une boisson ? » |
-| Ajout de frites | une sauce (Sauce supplémentaire 0,50 €) |
-| Avant le récapitulatif | une boisson s'il n'y en a pas, un dessert s'il n'y en a pas |
+| 1 | « Vous le prenez en menu ? » si l'article existe en menu, sinon « Vous le voulez en américain ? » (+1,80 €, prix dit seulement si on le demande) |
+| 2 | « Une sauce avec la frite ? » quand il y a des frites (Sauce supplémentaire 0,50 €) |
+| 3 | « Avec ceci, une boisson ? » ou « Avec ceci, je vous propose une boisson ou un dessert ? » s'il n'y en a pas déjà |
+| 4 | « Avec ceci ? » ; si le client a fini → phrase de fin |
 
 Le dessert n'est proposé que si des desserts sont vendables. Dans « Menu POC », tous les desserts
 sont « À valider — carte noire » : il faut `MENU_ACCEPTER_A_VALIDER=1` (ou valider ces lignes dans
@@ -333,8 +302,10 @@ sont des sources : elles sont ignorées et signalées. `MENU_FEUILLE=…` permet
 
 Les tests automatisés couvrent :
 * le panier : variantes, options, choix, inclus, quantités, ruptures, refus ;
-* la confirmation : récapitulatif interrompu, « oui, mais… », oui dans le même tour,
-  transcription absente ;
+* la fin de commande : phrase de fin coupée par une correction (pas de ticket) ou par
+  « merci, au revoir » (ticket), « non, rajoutez… » refusé comme fin, bruit sans paroles ;
+* le déroulé de vente : « Et la sauce ? » sans liste, une question à la fois, chaque proposition
+  une seule fois, rien de reproposé après un refus ;
 * les doublons d'événements et de webhooks, l'isolation de deux appels simultanés et la limite d'appels ;
 * la durée maximale, l'abandon sans ticket et le nouvel appel qui repart d'un panier vide ;
 * la signature du webhook, `accept` SIP et le transfert vers le numéro configuré uniquement ;
@@ -355,9 +326,10 @@ quelques centimes ; il faut Node.js et `npm install playwright` puis `npx playwr
 1. `python serveur.py`, puis ouvrir http://localhost:8080 : bandeau vert, 34 articles.
 2. Cliquer « Vérifier la clé et les modèles » : les deux modèles sont accessibles.
 3. Avec un casque, cliquer « Tester au micro » : la salutation s'entend après quelques secondes.
-4. Dicter la phrase de la section 2. Le panier se remplit à l'écran, puis « 9 euros » s'entend.
-5. La couper pendant le récapitulatif : elle s'arrête et annonce « 12 euros ».
-6. « Oui, c'est bon » : numéro annoncé, et ticket de 12,00 € dans « Voir les tickets ».
+4. Suivre la conversation de la section 2. Le panier se remplit à l'écran.
+5. À « Avec ceci ? », dire « c'est tout » : récapitulatif + total, puis le ticket apparaît.
+6. Refaire un appel et couper la phrase de fin (« attendez, deux canettes ») : pas de ticket,
+   elle corrige et redit la phrase de fin.
 7. Regarder sous le panier le délai de réponse et le coût estimé de l'appel.
 
 ---

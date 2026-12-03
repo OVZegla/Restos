@@ -9,7 +9,7 @@
       "phrase": "Je vais prendre un Cheese Burger sauce andalouse, pas en américain. Et aussi deux canettes. Vous pouvez me dire combien ça fait ?",
       "lignes": [
         {"article_id": "POC-013", "libelle": "Cheese Burger", "quantite": 1, "choix": {"sauce": "Andalouse"}, "cellules": {"Menu POC!D14": 6.0}},
-        {"article_id": "POC-053", "libelle": "Canettes", "quantite": 2, "cellules": {"Menu POC!D54": 1.5}}
+        {"article_id": "POC-053", "libelle": "Canettes", "quantite": 2, "choix": {"parfum": "Coca"}, "cellules": {"Menu POC!D54": 1.5}}
       ],
       "calcul": "1 × 6,00 (D14) + 2 × 1,50 (D54) = 6,00 + 3,00",
       "total_centimes": 900
@@ -19,7 +19,7 @@
       "phrase": "Attendez, finalement une seule canette, et ajoutez une grande frite.",
       "lignes": [
         {"article_id": "POC-013", "libelle": "Cheese Burger", "quantite": 1, "choix": {"sauce": "Andalouse"}, "cellules": {"Menu POC!D14": 6.0}},
-        {"article_id": "POC-053", "libelle": "Canettes", "quantite": 1, "cellules": {"Menu POC!D54": 1.5}},
+        {"article_id": "POC-053", "libelle": "Canettes", "quantite": 1, "choix": {"parfum": "Coca"}, "cellules": {"Menu POC!D54": 1.5}},
         {"article_id": "POC-051", "libelle": "Grande frite", "quantite": 1, "cellules": {"Menu POC!D52": 4.5}}
       ],
       "calcul": "6,00 (D14) + 1,50 (D54) + 4,50 (D52)",

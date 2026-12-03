@@ -261,14 +261,21 @@ def test_propositions_carte_reelle(catalogue):
     m = MoteurCommande("appel-x", "navigateur", catalogue)
     ajouter = lambda **a: asyncio.run(m.executer("ajouter_article", a))  # noqa: E731
     r = ajouter(article_id="POC-002", quantite=1, choix={"sauce": "Andalouse"})
-    assert r["a_proposer"] == "Je vous le fais en américain ? C'est 1 euro 80 de plus."
+    assert r["dire"] == "Oui, pas de problème. Vous le voulez en américain ?"
+    assert "+1,80 €" in r["infos_si_le_client_demande"]
+    assert [x["dire"] for x in r["si_non"]] == ["Avec ceci, une boisson ?", "Avec ceci ?"]
     r = ajouter(article_id="POC-013", quantite=1, options=["americain"], choix={"sauce": "Ketchup"})
-    # « en américain » : frites déjà dans le sandwich, on ne propose que la boisson
-    assert r["a_proposer"] == "Et avec ceci, une boisson ?"
-    assert "Canettes 1,50 €" in r["details_proposition"]
-    r = asyncio.run(m.executer("preparer_recapitulatif", {}))
-    # boisson déjà proposée ; desserts « À valider » donc non vendables par défaut : récapitulatif direct
-    assert r["texte_a_lire"].endswith("Total : 12 euros 30.")
+    # « en américain » : frites déjà dans le sandwich ; la boisson n'a pas encore été dite
+    assert r["dire"] == "Très bien. Avec ceci, une boisson ?"
+    assert "Canettes 1,50 €" in r["infos_si_le_client_demande"]
+    r = ajouter(article_id="POC-053", quantite=1)
+    assert r["dire"] == "Très bien. Coca, Fanta, Sprite ou eau ?"
+    r = ajouter(article_id="POC-053", quantite=1, choix={"parfum": "coca"})
+    assert r["dire"] == "Avec ceci ?"
+    r = asyncio.run(m.executer("terminer_commande", {}))
+    # desserts « À valider » donc non vendables par défaut : phrase de fin directe
+    assert r["dire"] == ("Parfait ! 1 Sandwich Thon sauce Andalouse, 1 Cheese Burger en américain sauce Ketchup et 1 Canette Coca. "
+                         "Ça fera 13 euros 80 à régler au retrait. À bientôt !")
 
 
 def test_consigne_carte_reelle(catalogue):
@@ -302,22 +309,22 @@ def test_essais_loic_du_2_decembre(catalogue):
         m = MoteurCommande("essai-3", "navigateur", catalogue)
         await dire(m, "u1", "J'aimerais bien un Toto burger, s'il vous plaît, sauce ketchup avec une canette.")
         r = await outils(m, "r1", [("c1", "ajouter_article", {"article_id": "POC-019", "quantite": 1}),
-                                   ("c2", "ajouter_article", {"article_id": "POC-053", "quantite": 1})])
+                                   ("c2", "ajouter_article", {"article_id": "POC-053", "quantite": 1, "choix": {"parfum": "Coca"}})])
         assert r["c1"]["ok"] and m.panier.lignes[0]["choix"] == {"sauce": "Ketchup"}
         # la canette est demandée dans la même phrase : seule l'option américain est proposée
-        assert r["c2"]["a_proposer"] == "Je vous le fais en américain ? C'est 1 euro 80 de plus."
-        assert "ligne=1" in r["c2"]["details_proposition"]
+        assert r["c2"]["dire"] == "Oui, pas de problème. Vous le voulez en américain ?"
+        assert "ligne=1" in r["c2"]["si_oui"]
         # « oui » : modification de la ligne, pas de nouvel article
         r = await outils(m, "r2", [("c3", "modifier_ligne", {"ligne": 1, "ajouter_options": ["americain"]})])
-        assert [l["designation"] for l in m.panier.lignes] == ["Toto Burger en américain (sauce Ketchup)", "Canettes"]
+        assert [l["designation"] for l in m.panier.lignes] == ["Toto Burger en américain (sauce Ketchup)", "Canettes (Coca)"]
 
         # Essai 4 : tout dans une phrase, avec le paramètre sauce : aucune proposition redondante
         m = MoteurCommande("essai-4", "navigateur", catalogue)
         await dire(m, "u1", "Il me faudrait un Toto burger ketchup en américain avec une canette.")
         r = await outils(m, "r1", [("c1", "ajouter_article", {"article_id": "POC-019", "quantite": 1,
                                                               "options": ["americain"], "sauce": "ketchup"}),
-                                   ("c2", "ajouter_article", {"article_id": "POC-053", "quantite": 1})])
-        assert "a_proposer" not in r["c1"] and "a_proposer" not in r["c2"]
+                                   ("c2", "ajouter_article", {"article_id": "POC-053", "quantite": 1, "choix": "coca"})])
+        assert "dire" not in r["c1"] and r["c2"]["dire"] == "Oui, pas de problème. Avec ceci ?"
         assert m.panier.total() == 800 + 180 + 150
 
         # Essai 2 : « en menu » alors que la carte n'a pas de formule
@@ -328,7 +335,7 @@ def test_essais_loic_du_2_decembre(catalogue):
         m = MoteurCommande("essai-x", "navigateur", catalogue)
         await dire(m, "u1", "Un cheese burger ketchup et un bacon burger andalouse.")
         r = await outils(m, "r1", [("c1", "ajouter_article", {"article_id": "POC-013", "quantite": 1})])
-        assert r["c1"]["ok"] is False and "« Quelle sauce ? »" in r["c1"]["erreur"]
-        assert "Andalouse" not in r["c1"]["erreur"]
+        assert r["c1"]["ok"] is False and r["c1"]["dire"] == "Oui, pas de problème. Et la sauce ?"
+        assert "Andalouse" not in r["c1"]["dire"] and "possibles" not in r["c1"]
 
     asyncio.run(scenario())

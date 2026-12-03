@@ -74,7 +74,10 @@ class Panier:
             v = a["variantes"][0]
         elif variante in (None, ""):
             # plusieurs variantes (taille, seul / menu, américain / viande seule) : faire préciser
+            libs = [x["libelle"] for x in a["variantes"]]
+            q = (", ".join(libs[:-1]) + " ou " + libs[-1]).capitalize() + " ?" if all(libs) and len(libs) <= 4 else None
             raise ErreurPanier(f"Demandez au client quelle version de {a['nom']} il veut.",
+                               choix_manquant="variante", question=q, article=a["nom"],
                                possibles=[f"{x['id']} ({x['libelle'] or 'prix de base'} {euros(x['prix'])})"
                                           for x in a["variantes"]])
         elif "menu" in normaliser(variante) and not any("menu" in normaliser(x["id"]) for x in a["variantes"]):
@@ -100,13 +103,18 @@ class Panier:
             if val is None:
                 if c.get("obligatoire") and self.exiger_choix:
                     if c["id"] == "sauce":
-                        msg = (f"Pour {a['nom']}, demandez quelle sauce (une sauce comprise) : juste « Quelle sauce ? », "
-                               "sans lire la liste sauf si le client la demande. Puis rappelez avec sauce=…")
+                        msg, question = f"Il faut demander quelle sauce pour {a['nom']}.", "Et la sauce ?"
                     elif c["id"] == "boisson":
-                        msg = f"Pour {a['nom']} en menu, demandez quelle boisson : {', '.join(c['valeurs'])}."
+                        msg, question = (f"Il faut demander quelle boisson pour {a['nom']} en menu.",
+                                         "Et la boisson du menu ?")
                     else:
-                        msg = f"Pour {a['nom']}, demandez le choix : {', '.join(c['valeurs'])}."
-                    raise ErreurPanier(msg, choix_manquant=c["id"], possibles=c["valeurs"])
+                        vals = c["valeurs"]
+                        liste = (", ".join(vals[:-1]) + " ou " + vals[-1].lower()) if 1 < len(vals) <= 5 else None
+                        liste = liste and liste[0].upper() + liste[1:]
+                        msg = f"Il faut demander le choix ({c['libelle']}) pour {a['nom']}."
+                        question = f"{liste} ?" if liste else f"Quel {c['libelle']} ?"
+                    raise ErreurPanier(msg, choix_manquant=c["id"], question=question, article=a["nom"],
+                                       possibles=c["valeurs"])
                 continue
             trouve = _valeur_choix(c, val)
             if trouve is None:

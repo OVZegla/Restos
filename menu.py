@@ -407,6 +407,7 @@ def nom_depuis_fichier(nom: str) -> str:
 #    une deuxième sauce passe par l'article « Sauce supplémentaire » de la carte, payant ;
 #  * boisson à choisir quand un article est pris « en menu » (colonne Prix menu remplie).
 SAUCE_CATEGORIES_DEFAUT = "Sandwichs,Hamburgers,Burgers,Tacos,Kebabs,Américains,Naans"
+CANETTES_DEFAUT = "Coca,Fanta,Sprite,Eau"  # parfums demandés pour l'article « Canettes » (variable CANETTES)
 SAUCE_EXCLURE_DEFAUT = "nutella|chocolat|confiture|sucre"
 
 
@@ -421,6 +422,14 @@ def appliquer_regles_comptoir(articles: list[dict], a_verifier: list[dict], env:
     categories = [c.strip() for c in (SAUCE_CATEGORIES_DEFAUT if brut is None else brut).split(",") if c.strip()]
     cats = {normaliser(c) for c in categories}
     exclure = re.compile(env.get("SAUCE_EXCLURE") or SAUCE_EXCLURE_DEFAUT)
+
+    brut_c = env.get("CANETTES")
+    parfums = [c.strip() for c in (CANETTES_DEFAUT if brut_c is None else brut_c).split(",") if c.strip()]
+    avec_parfum = []
+    for a in articles:
+        if parfums and not a.get("choix") and _est_categorie(a, "boisson") and normaliser(a["nom"]).startswith("canette"):
+            a["choix"].append({"id": "parfum", "libelle": "parfum", "valeurs": list(parfums), "obligatoire": True})
+            avec_parfum.append(a["id"])
 
     sauces: list[str] = []
     for a in list(articles) + list(a_verifier):
@@ -454,7 +463,8 @@ def appliquer_regles_comptoir(articles: list[dict], a_verifier: list[dict], env:
                                "obligatoire": True, "variantes": ["menu"]})
             avec_boisson.append(a["id"])
     return {"sauces": sauces, "boissons": boissons, "categories_sauce": categories,
-            "articles_avec_sauce": avec_sauce, "articles_menu_boisson": avec_boisson}
+            "articles_avec_sauce": avec_sauce, "articles_menu_boisson": avec_boisson,
+            "parfums_canettes": parfums if avec_parfum else [], "articles_avec_parfum": avec_parfum}
 
 
 # --------------------------------------------------------------------------- carte fictive
