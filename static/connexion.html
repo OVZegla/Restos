@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Connexion · Symp's</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/style.css">
+<style>
+  body { min-height: 100vh; display: grid; place-items: center; padding: 24px; }
+  .boite { background: var(--blanc); border-radius: 18px; box-shadow: var(--ombre); padding: 34px 34px 28px; width: min(420px, 100%); }
+  .boite img { height: 56px; display: block; margin: 0 auto 22px; }
+  .boite h1 { font-size: 1.6rem; margin: 0 0 6px; text-align: center; }
+  .boite p.petit { text-align: center; margin: 0 0 22px; }
+  .boite label { display: block; font-weight: 650; font-size: .9rem; margin: 14px 0 6px; }
+  .boite input { width: 100%; font: inherit; padding: 11px 12px; border: 1.5px solid var(--trait); border-radius: 10px; background: #fff; }
+  .boite input:focus { outline: none; border-color: var(--bleu); }
+  .boite .bouton { width: 100%; justify-content: center; margin-top: 22px; }
+  .message { color: var(--rouge); font-weight: 600; min-height: 1.4em; margin: 12px 0 0; text-align: center; }
+  .note { font-size: .82rem; color: var(--doux); margin: 4px 0 0; }
+  fieldset { border: 0; padding: 0; margin: 18px 0 0; border-top: 1px solid var(--trait); }
+  legend { font-weight: 800; padding: 14px 0 0; }
+</style>
+</head>
+<body>
+<form class="boite" id="formulaire" autocomplete="on">
+  <img src="/static/logo-symps.svg" alt="Symp’s">
+  <h1 id="titre">Connexion</h1>
+  <p class="petit" id="sous-titre">Assistante vocale de prise de commande</p>
+
+  <div id="champs-connexion">
+    <label for="identifiant">Identifiant</label>
+    <input id="identifiant" name="username" autocomplete="username" required>
+    <label for="mdp">Mot de passe</label>
+    <input id="mdp" name="password" type="password" autocomplete="current-password" required>
+  </div>
+
+  <div id="champs-creation" hidden>
+    <fieldset>
+      <legend>Compte administrateur</legend>
+      <p class="note">Accès complet, y compris les infos techniques (coûts, diagnostic, comptes).</p>
+      <label for="c-identifiant">Identifiant</label>
+      <input id="c-identifiant" value="admin" autocomplete="username">
+      <label for="c-mdp">Mot de passe (8 caractères minimum)</label>
+      <input id="c-mdp" type="password" autocomplete="new-password">
+      <label for="c-mdp2">Confirmer le mot de passe</label>
+      <input id="c-mdp2" type="password" autocomplete="new-password">
+    </fieldset>
+    <fieldset>
+      <legend>Compte démo restaurateur (facultatif)</legend>
+      <p class="note">Identifiant <b>demo</b> : la vue du client, sans infos techniques. Laissez vide pour ne pas le créer.</p>
+      <label for="c-demo">Mot de passe du compte demo</label>
+      <input id="c-demo" type="password" autocomplete="new-password">
+    </fieldset>
+  </div>
+
+  <button class="bouton bleu" id="valider" type="submit">Se connecter</button>
+  <p class="message" id="message" role="alert"></p>
+</form>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+let creation = false;
+
+async function init() {
+  try {
+    const r = await (await fetch("/api/premier-demarrage")).json();
+    if (r.necessaire) {
+      creation = true;
+      $("titre").textContent = "Premier démarrage";
+      $("sous-titre").textContent = "Créez les comptes" + (r.restaurant ? " de " + r.restaurant : "") + ". Ils servent à vous connecter ensuite.";
+      $("champs-connexion").hidden = true;
+      $("champs-creation").hidden = false;
+      $("identifiant").required = $("mdp").required = false;
+      $("valider").textContent = "Créer les comptes";
+      $("c-mdp").focus();
+    } else {
+      $("identifiant").focus();
+    }
+  } catch (e) { $("message").textContent = "Serveur injoignable. Vérifiez que Symp's est lancé sur l'ordinateur du restaurant."; }
+}
+
+$("formulaire").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  $("message").textContent = "";
+  let url, corps;
+  if (creation) {
+    if ($("c-mdp").value !== $("c-mdp2").value) { $("message").textContent = "Les deux mots de passe ne sont pas identiques."; return; }
+    url = "/api/premier-demarrage";
+    corps = { identifiant: $("c-identifiant").value.trim(), mot_de_passe: $("c-mdp").value, mot_de_passe_demo: $("c-demo").value || null };
+  } else {
+    url = "/api/connexion";
+    corps = { identifiant: $("identifiant").value.trim(), mot_de_passe: $("mdp").value };
+  }
+  $("valider").disabled = true;
+  try {
+    const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corps) });
+    const j = await r.json().catch(() => ({}));
+    if (r.ok && j.ok) { location.href = "/"; return; }
+    $("message").textContent = j.erreur || "Connexion impossible.";
+  } catch (e) {
+    $("message").textContent = "Serveur injoignable. Vérifiez que Symp's est lancé sur l'ordinateur du restaurant.";
+  } finally { $("valider").disabled = false; }
+});
+init();
+</script>
+</body>
+</html>

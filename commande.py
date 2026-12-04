@@ -20,7 +20,7 @@ import asyncio
 import json
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Callable
 
@@ -38,14 +38,43 @@ TARIFS_DEFAUT = {
 
 
 # --------------------------------------------------------------------------- options de service
+MODES = ("sur_place", "emporter", "livraison")
+LIBELLES_MODE = {"sur_place": "sur place", "emporter": "à emporter", "livraison": "en livraison"}
+REGLEMENT = {"sur_place": "au comptoir", "emporter": "au retrait", "livraison": "à la livraison"}
+
+
+def _liste_ou(mots: list[str]) -> str:
+    return mots[0] if len(mots) == 1 else ", ".join(mots[:-1]) + " ou " + mots[-1]
+
+
 @dataclass
 class Service:
-    """Ce que le restaurant veut savoir avant d'envoyer le ticket.
-    Les valeurs par défaut de la classe sont minimales (tests) ; depuis_env() donne celles du restaurant."""
+    """Ce que le restaurant veut savoir avant d'envoyer le ticket, et quand il prend des commandes.
+    Les valeurs par défaut de la classe sont minimales (tests) ; depuis_env() et les réglages de la
+    page donnent celles du restaurant."""
     demander_nom: bool = False
     delai_retrait_min: int = 0      # 0 : pas d'heure annoncée
-    livraison: bool = False          # propose « à emporter ou en livraison ? »
+    modes: tuple = ("emporter",)     # parmi MODES, dans cet ordre
     delai_livraison_min: int = 40
+    horaires: dict = field(default_factory=dict)  # {"lundi": [["11:30", "14:00"], …]} ; vide = toujours ouvert
+    commandes_actives: bool = True   # interrupteur « on ne prend plus de commandes »
+    conservation_jours: int = 30     # RGPD : nom, téléphone, adresse effacés après ce délai
+
+    def __post_init__(self):
+        self.modes = tuple(m for m in MODES if m in (self.modes or ())) or ("emporter",)
+
+    @property
+    def livraison(self) -> bool:
+        return "livraison" in self.modes
+
+    @property
+    def texte_modes(self) -> str:
+        return _liste_ou([LIBELLES_MODE[m] for m in self.modes])
+
+    @property
+    def question_mode(self) -> str:
+        q = self.texte_modes + " ?"
+        return q[0].upper() + q[1:]
 
     @classmethod
     def depuis_env(cls, env) -> "Service":
@@ -56,8 +85,11 @@ class Service:
                 return max(0, min(240, int(str(env.get(k) or d).strip())))
             except ValueError:
                 return d
+        modes = [m.strip() for m in (env.get("MODES") or "").split(",") if m.strip() in MODES]
+        if not modes:
+            modes = ["emporter", "livraison"] if oui("LIVRAISON", "0") else ["emporter"]
         return cls(demander_nom=oui("DEMANDER_NOM", "1"), delai_retrait_min=entier("DELAI_RETRAIT_MIN", 15),
-                   livraison=oui("LIVRAISON", "0"), delai_livraison_min=entier("DELAI_LIVRAISON_MIN", 40))
+                   modes=tuple(modes), delai_livraison_min=entier("DELAI_LIVRAISON_MIN", 40))
 
 
 def heure_parlee(h: datetime) -> str:
@@ -130,15 +162,17 @@ OUTILS = [
 
 
 def outils(service: Service | None = None) -> list[dict]:
-    """Outils de la session ; mode et adresse seulement si le restaurant livre."""
-    if not (service and service.livraison):
+    """Outils de la session : mode si plusieurs modes sont proposés, adresse si le restaurant livre."""
+    if not service or (len(service.modes) == 1 and not service.livraison):
         return OUTILS
     res = json.loads(json.dumps(OUTILS))
     for o in res:
         if o["name"] == "terminer_commande":
-            o["parameters"]["properties"].update({
-                "mode": {"type": "string", "enum": ["emporter", "livraison"]},
-                "adresse": {"type": "string", "description": "adresse de livraison telle que dite (numéro, rue, ville)"}})
+            props = o["parameters"]["properties"]
+            if len(service.modes) > 1:
+                props["mode"] = {"type": "string", "enum": list(service.modes)}
+            if service.livraison:
+                props["adresse"] = {"type": "string", "description": "adresse de livraison telle que dite (numéro, rue, ville)"}
     return res
 
 
@@ -222,11 +256,16 @@ def instructions(catalogue: dict, canal: str, service: Service | None = None) ->
     service = service or Service()
     resto = catalogue["restaurant"]
     livre = service.livraison
-    genre = ("des commandes à emporter ou en livraison, payées au retrait ou à la livraison" if livre else
-             "des commandes à emporter payées au retrait")
-    sur_place = ("à emporter ou en livraison" if livre else "à emporter")
-    champs = (["mode", "adresse"] if livre else []) + (["nom"] if service.demander_nom else [])
-    quoi = {"mode": "à emporter ou en livraison", "adresse": "adresse", "nom": "nom"}
+    genre = f"des commandes {service.texte_modes}"
+    plusieurs = len(service.modes) > 1
+    pratique = []
+    if "sur_place" not in service.modes:
+        pratique.append(f"Sur place : les commandes par téléphone sont {service.texte_modes}.")
+    if not livre:
+        pratique.append("Pas de livraison : si on la demande, dis-le en une phrase.")
+    sur_place = " ".join(pratique)
+    champs = (["mode"] if plusieurs else []) + (["adresse"] if livre else []) + (["nom"] if service.demander_nom else [])
+    quoi = {"mode": service.texte_modes, "adresse": "adresse", "nom": "nom"}
     fin_infos = (f"\n   Il peut d'abord renvoyer une dernière question ({', '.join(quoi[c] for c in champs)}) : dis-la "
                  f"mot pour mot, puis rappelle terminer_commande avec la réponse ({', '.join(champs)})."
                  if champs else "")
@@ -261,7 +300,7 @@ Style
 - Aucune phrase d'attente (« je note », « laissez-moi vérifier ») : appelle l'outil sans rien dire avant.
 - Bruit ou mots inaudibles : dis seulement « Pardon ? », sans répéter ta question. Une vraie question, même inattendue, mérite une réponse.
 - Insulte, provocation, blague, politique ou sujet sans rapport : n'argumente pas, appelle hors_sujet et dis son dire, rien de plus.
-- Sur place : les commandes par téléphone sont {sur_place}. Si le client veut une heure précise, passe-la dans heure de terminer_commande. Horaires, adresse ou autre question pratique que tu ne connais pas : l'équipe répondra au retrait.{chez}
+- {sur_place} Si le client veut une heure précise, passe-la dans heure de terminer_commande. Horaires, adresse ou autre question pratique que tu ne connais pas : l'équipe répondra au retrait.{chez}
 
 Déroulé (le serveur te souffle chaque phrase)
 1. Le client demande un article : ajouter_article, un appel par article, avec ce qu'il a déjà précisé (sauce, parfum, quantité, américain).
@@ -483,6 +522,8 @@ class MoteurCommande:
         self.horloge_murale = horloge_murale
         self.infos = {"nom": None, "mode": None, "adresse": None, "heure": None}  # dites par le client
         self.info_demandee: str | None = None  # dernière question de fin posée (mode, adresse, nom)
+        self._mode_refuse: str | None = None
+        self.annonce: str | None = None  # appel pris seulement pour une annonce (fermé, lignes occupées)
         self._n_recap = 0
         self.confirme_le: float | None = None
         self.abus = {"insultes": 0, "hors_sujet": 0}
@@ -998,8 +1039,12 @@ class MoteurCommande:
         if nom:
             self.infos["nom"], recu = nom, True
         mode = normaliser(str(args.get("mode") or ""))
-        if self.service.livraison and mode:
-            self.infos["mode"], recu = ("livraison" if mode.startswith("livr") else "emporter"), True
+        if mode:
+            m = "sur_place" if "place" in mode else "livraison" if "livr" in mode else "emporter" if "emport" in mode else None
+            if m in self.service.modes:
+                self.infos["mode"], recu = m, True
+            elif m:
+                self._mode_refuse, recu = m, True
         adr = re.sub(r"\s+", " ", str(args.get("adresse") or "")).strip(" .,;")[:160]
         if self.service.livraison and adr:
             self.infos["adresse"], recu = adr, True
@@ -1025,8 +1070,18 @@ class MoteurCommande:
 
     def _question_fin(self) -> dict | None:
         """Dernière question avant la phrase de fin (une à la fois), ou None si tout est connu."""
-        if self.service.livraison and not self.infos["mode"]:
-            q, quoi = "À emporter ou en livraison ?", "mode"
+        if self._mode_refuse:
+            refus = {"livraison": "Désolée, nous ne livrons pas.", "sur_place": "Désolée, pas de commande sur place par téléphone.",
+                     "emporter": "Désolée, pas de vente à emporter."}[self._mode_refuse]
+            self._mode_refuse = None
+            if len(self.service.modes) == 1:
+                self.infos["mode"] = self.service.modes[0]
+                return {"ok": True, "pas_encore_fini": True,
+                        "dire": f"{refus} Ce sera {LIBELLES_MODE[self.service.modes[0]]}, ça vous va ?",
+                        "consigne": "Si le client accepte, rappelle terminer_commande ; sinon propose l'équipe."}
+            q, quoi = f"{refus} {self.service.question_mode}", "mode"
+        elif len(self.service.modes) > 1 and not self.infos["mode"]:
+            q, quoi = self.service.question_mode, "mode"
         elif self.infos["mode"] == "livraison" and not self.infos["adresse"]:
             q, quoi = "Quelle est l'adresse de livraison ?", "adresse"
         elif self.service.demander_nom and not self.infos["nom"]:
@@ -1064,8 +1119,10 @@ class MoteurCommande:
         total = self.panier.total()
         morceaux = [_ligne_parlee(l) for l in self.panier.lignes]
         corps = morceaux[0] if len(morceaux) == 1 else ", ".join(morceaux[:-1]) + " et " + morceaux[-1]
+        mode = self.infos["mode"] or self.service.modes[0]
+        self.infos["mode"] = mode
         heure, tournure = self._heure_prevue()
-        livraison = self.infos["mode"] == "livraison"
+        livraison = mode == "livraison"
         nom = self.infos["nom"]
         quand = f" {tournure} {heure_parlee(heure)}" if heure else ""
         if livraison:
@@ -1075,12 +1132,12 @@ class MoteurCommande:
         else:
             details = f"C'est au nom de {nom}. " if nom else ""
         texte = (f"Parfait ! {corps}. " if self.recap_final else "Parfait ! ") + details + \
-            f"Ça fera {euros_parle(total)} à régler {'à la livraison' if livraison else 'au retrait'}. À bientôt !"
+            f"Ça fera {euros_parle(total)} à régler {REGLEMENT[mode]}. À bientôt !"
         self._n_recap += 1
         self.recap = {"version": self.panier.version, "cle": f"{self.panier.version}.{self._n_recap}",
                       "total": total, "lu_par": None, "complet": False,
                       "interrompu": False, "fin": None, "debut_lecture": None, "texte": texte,
-                      "nom": nom, "mode": "livraison" if livraison else "emporter",
+                      "nom": nom, "mode": mode,
                       "adresse": self.infos["adresse"] if livraison else None,
                       "heure_prevue": heure.strftime("%H:%M") if heure else None}
         return {"ok": True, "fin": True, "dire": texte,
@@ -1133,6 +1190,8 @@ class MoteurCommande:
         """Où l'appel s'est arrêté (tableau de bord : à quel moment les clients abandonnent)."""
         if self.etat == "confirme":
             return "commande"
+        if self.annonce:
+            return "ferme" if self.annonce == "raccrocher" else "occupe"
         if self.raccrocher_pour_abus:
             return "abus"
         if self.etat == "transfere" or self.transfert_demande:

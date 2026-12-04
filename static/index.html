@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Symp's — prise de commande</title>
+<title>Symp's</title>
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/style.css">
 </head>
@@ -16,10 +16,14 @@
       <button class="onglet" data-onglet="carte" role="tab">Carte</button>
       <button class="onglet" data-onglet="tickets" role="tab">Tickets <span id="nb-tickets" class="compteur" hidden></span></button>
       <button class="onglet" data-onglet="bord" role="tab">Tableau de bord</button>
+      <button class="onglet" data-onglet="reglages" role="tab">Réglages</button>
     </div>
     <div class="resto">
       <svg class="icone-resto" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9l1.5-5h15L21 9M3 9h18M3 9c0 1.4 1 2.5 2.25 2.5S7.5 10.4 7.5 9c0 1.4 1 2.5 2.25 2.5S12 10.4 12 9c0 1.4 1 2.5 2.25 2.5S16.5 10.4 16.5 9c0 1.4 1 2.5 2.25 2.5S21 10.4 21 9M5 11.5V20h14v-8.5M10 20v-5h4v5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
       <span id="titre">Restaurant</span>
+      <span class="compte"><span id="compte-nom"></span>
+        <button id="btn-mode-admin" class="lien" hidden>Mode admin</button>
+        <button id="btn-deconnexion" class="lien">Déconnexion</button></span>
     </div>
   </div>
 </nav>
@@ -31,6 +35,7 @@
     <h1>Prise de commande</h1>
     <div id="carte-bandeau" class="bandeau">Chargement de la carte…</div>
   </div>
+  <div id="bandeau-ferme" class="bandeau ferme" hidden></div>
 
   <div class="disposition">
     <div class="colonne">
@@ -50,7 +55,7 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path class="plein" d="M3 15.5c5-4.7 13-4.7 18 0l-2.4 2.4-3.6-1.6v-2.6c-2-.7-4-.7-6 0v2.6l-3.6 1.6z"/></svg>
             Raccrocher</button>
         </div>
-        <div class="reglages">
+        <div class="reglages admin-seul">
           <label class="choix-voix" title="La voix se choisit avant l'appel : raccrochez, changez, relancez.">Voix <select id="voix"></select></label>
           <div id="niveaux">
             <span>Micro</span><meter id="niv-micro" min="0" max="1" value="0"></meter>
@@ -79,9 +84,9 @@
         <div id="ticket-client" class="ticket-client" hidden></div>
         <a id="btn-tickets" class="lien-cuisine" href="/cuisine" target="_blank" rel="noopener">Voir les tickets →</a>
       </section>
-      <p id="appel-infos" class="infos-appel"></p>
+      <p id="appel-infos" class="infos-appel admin-seul"></p>
 
-      <section class="carte-blanche controle">
+      <section class="carte-blanche controle admin-seul">
         <h2><span>Contrôle après l'appel</span></h2>
         <div class="kpis">
           <div class="kpi"><h3>Attendu (Excel)</h3><div id="ctrl-attendu" class="kpi-montant">—</div>
@@ -100,16 +105,28 @@
 
 <!-- ======================================================== CARTE -->
 <section class="panneau" id="onglet-carte" hidden>
-  <div class="titre-page"><h1>Carte</h1></div>
+  <div class="titre-page"><h1>Carte</h1>
+    <div class="actions-carte">
+      <button id="btn-ajouter-article" class="bouton bleu">+ Ajouter un article</button>
+    </div></div>
   <div class="disposition">
     <div class="colonne">
       <section class="carte-blanche">
         <h2><span>Articles vendus par l'assistante</span></h2>
+        <p class="petit">Un article retiré de la vente n'est plus proposé dès l'appel suivant.</p>
+        <p id="carte-source" class="petit admin-seul"></p>
         <div id="carte-liste" class="carte-liste"></div>
       </section>
     </div>
     <aside class="colonne">
-      <details class="carte-blanche" id="verif">
+      <section class="carte-blanche">
+        <h2><span>Sauces proposées</span></h2>
+        <p class="petit">Demandées pour les articles où « Demander la sauce » est coché. Séparez-les par des virgules.</p>
+        <textarea id="sauces" rows="3"></textarea>
+        <div class="actions"><button id="btn-sauces" class="bouton petit">Enregistrer les sauces</button>
+          <span id="sauces-msg" class="petit"></span></div>
+      </section>
+      <details class="carte-blanche admin-seul" id="verif">
         <summary><h2><span>Vérifier une commande</span></h2></summary>
         <p class="petit">Ces choix restent sur cet écran : ils ne remplissent pas le panier vocal, ne sont pas envoyés au modèle et ne créent aucun ticket.</p>
         <div class="ligne-verif">
@@ -121,22 +138,93 @@
           <button id="v-ajouter" class="bouton petit">Ajouter</button>
           <button id="v-vider" class="discret">Vider</button>
         </div>
-        <table id="v-table"><thead><tr><th>Qté</th><th>Article</th><th>Prix unit.</th><th>Sous-total</th><th>Cellules Excel</th><th></th></tr></thead><tbody></tbody>
+        <table id="v-table"><thead><tr><th>Qté</th><th>Article</th><th>Prix unit.</th><th>Sous-total</th><th>Cellules</th><th></th></tr></thead><tbody></tbody>
           <tfoot><tr><td colspan="3">Total attendu</td><td id="v-total" class="montant">0,00 €</td><td colspan="2"></td></tr></tfoot></table>
       </details>
-      <section class="carte-blanche">
+      <section class="carte-blanche admin-seul">
         <h2><span>Configuration</span></h2>
         <ul id="config" class="liste-config"></ul>
         <div class="actions">
           <button id="btn-diag" class="discret">Vérifier la clé et les modèles (gratuit)</button>
           <button id="btn-recharger" class="discret">Recharger la carte</button>
+          <button id="btn-revenir-excel" class="discret" hidden>Revenir à la carte Excel</button>
         </div>
         <p id="diag" class="petit"></p>
-        <details><summary class="petit">Articles « à vérifier » (non vendus)</summary><ul id="a-verifier" class="petit"></ul></details>
+        <details><summary class="petit">Articles « à vérifier » de l'Excel (non vendus)</summary><ul id="a-verifier" class="petit"></ul></details>
       </section>
     </aside>
   </div>
 </section>
+
+<dialog id="dlg-admin" class="dialogue petit-dialogue">
+  <form method="dialog" id="form-admin">
+    <h2>Mode admin</h2>
+    <p class="petit">Mot de passe d'un compte administrateur : coûts IA, vérification Excel, diagnostic et comptes
+      s'affichent sur cette session (12 h au plus).</p>
+    <label class="champ">Mot de passe admin <input id="admin-mdp" type="password" autocomplete="off"></label>
+    <p id="admin-erreur" class="erreur-form" role="alert"></p>
+    <div class="pied-dialogue"><span></span><span></span>
+      <button type="button" id="admin-annuler" class="discret">Annuler</button>
+      <button type="submit" class="bouton bleu" value="ok">Passer en mode admin</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlg-confirmer" class="dialogue petit-dialogue">
+  <form method="dialog">
+    <h2 id="conf-titre"></h2>
+    <p id="conf-texte"></p>
+    <div class="pied-dialogue"><span></span><span></span>
+      <button value="annuler" id="conf-annuler" class="discret">Annuler</button>
+      <button value="ok" id="conf-ok" class="bouton bleu">Confirmer</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlg-mdp" class="dialogue petit-dialogue">
+  <form method="dialog" id="form-mdp">
+    <h2 id="mdp-titre">Nouveau mot de passe</h2>
+    <label class="champ">Nouveau mot de passe (8 caractères min.) <input id="mdp-nouveau" type="password" autocomplete="new-password"></label>
+    <p id="mdp-erreur" class="erreur-form" role="alert"></p>
+    <div class="pied-dialogue"><span></span><span></span>
+      <button type="button" id="mdp-annuler" class="discret">Annuler</button>
+      <button type="submit" class="bouton bleu" value="ok">Enregistrer</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlg-article" class="dialogue">
+  <form method="dialog" id="form-article">
+    <h2 id="dlg-titre">Article</h2>
+    <div class="grille-form">
+      <label>Rubrique <input id="f-categorie" list="liste-rubriques" required maxlength="40" placeholder="ex. Hamburgers"></label>
+      <datalist id="liste-rubriques"></datalist>
+      <label>Nom <input id="f-nom" required maxlength="60" placeholder="ex. Toto Burger"></label>
+    </div>
+    <h3>Tailles et prix</h3>
+    <p class="petit">Une seule ligne sans nom si l'article n'a qu'un prix. « en menu » active la question de la boisson.</p>
+    <div id="f-variantes" class="lignes-form"></div>
+    <button type="button" id="f-plus-variante" class="discret">+ taille ou formule</button>
+    <h3>Suppléments payants</h3>
+    <p class="petit">« en américain » active la proposition « Vous le voulez en américain ? ».</p>
+    <div id="f-options" class="lignes-form"></div>
+    <button type="button" id="f-plus-option" class="discret">+ supplément</button>
+    <h3>Questions au client</h3>
+    <label class="case"><input type="checkbox" id="f-sauce"> Demander la sauce (liste « Sauces proposées »)</label>
+    <div class="grille-form">
+      <label>Autre choix obligatoire <input id="f-choix-nom" maxlength="30" placeholder="ex. parfum"></label>
+      <label>Valeurs <input id="f-choix-valeurs" placeholder="ex. Coca, Fanta, Sprite, Eau"></label>
+    </div>
+    <div class="grille-form">
+      <label>Compris <input id="f-inclus" placeholder="ex. frites, boisson"></label>
+      <label>Remarque (indicative) <input id="f-remarque" maxlength="200"></label>
+    </div>
+    <p id="f-erreur" class="erreur-form" role="alert"></p>
+    <div class="pied-dialogue">
+      <button type="button" id="f-supprimer" class="discret danger">Supprimer l'article</button>
+      <span></span>
+      <button type="button" id="f-annuler" class="discret">Annuler</button>
+      <button type="submit" id="f-enregistrer" class="bouton bleu" value="ok">Enregistrer</button>
+    </div>
+  </form>
+</dialog>
 
 <!-- ======================================================== TABLEAU DE BORD -->
 <section class="panneau" id="onglet-bord" hidden>
@@ -156,7 +244,7 @@
       </section>
       <section class="carte-blanche">
         <h2><span>Derniers appels</span></h2>
-        <table id="bord-derniers" class="tableau-bord"><thead><tr><th>Heure</th><th>Canal</th><th>Durée</th><th>Issue</th><th>Ticket</th><th>Coût IA</th></tr></thead><tbody></tbody></table>
+        <table id="bord-derniers" class="tableau-bord"><thead><tr><th>Heure</th><th>Canal</th><th>Durée</th><th>Issue</th><th>Ticket</th><th class="admin-seul">Coût IA</th></tr></thead><tbody></tbody></table>
       </section>
     </div>
     <aside class="colonne">
@@ -167,6 +255,70 @@
       <section class="carte-blanche">
         <h2><span>Articles les plus vendus</span></h2>
         <div id="bord-articles" class="barres"></div>
+      </section>
+    </aside>
+  </div>
+</section>
+
+<!-- ======================================================== RÉGLAGES -->
+<section class="panneau" id="onglet-reglages" hidden>
+  <div class="titre-page"><h1>Réglages</h1>
+    <div class="actions-carte"><span id="reglages-msg" class="petit"></span>
+      <button id="btn-reglages" class="bouton bleu">Enregistrer</button></div></div>
+  <div class="disposition">
+    <div class="colonne">
+      <section class="carte-blanche">
+        <h2><span>Restaurant</span></h2>
+        <label class="champ">Nom annoncé au téléphone <input id="r-nom" maxlength="60" placeholder="ex. Chez Toto"></label>
+        <label class="case interrupteur"><input type="checkbox" id="r-actives">
+          <span><b>Prendre les commandes par téléphone</b><br><span class="petit">À décocher pour un rush ou une fermeture exceptionnelle : l'assistante prévient le client et raccroche.</span></span></label>
+      </section>
+      <section class="carte-blanche">
+        <h2><span>Horaires d'ouverture</span></h2>
+        <p class="petit">Format <code>11:30-14:00, 18:00-22:30</code>. Jour vide : fermé. Tout vide : toujours ouvert.
+          Hors horaires, l'assistante donne l'heure de réouverture.</p>
+        <div id="r-horaires" class="horaires"></div>
+      </section>
+    </div>
+    <aside class="colonne">
+      <section class="carte-blanche">
+        <h2><span>Service</span></h2>
+        <p class="petit">Modes proposés au client</p>
+        <label class="case"><input type="checkbox" id="r-mode-sur_place"> Sur place</label>
+        <label class="case"><input type="checkbox" id="r-mode-emporter"> À emporter</label>
+        <label class="case"><input type="checkbox" id="r-mode-livraison"> Livraison (l'assistante demande l'adresse)</label>
+        <label class="case"><input type="checkbox" id="r-nom-client"> Demander « À quel nom ? »</label>
+        <div class="grille-form">
+          <label class="champ">Délai annoncé, sur place et à emporter (min) <input id="r-delai" type="number" min="0" max="240"></label>
+          <label class="champ">Délai de livraison (min) <input id="r-delai-livraison" type="number" min="0" max="240"></label>
+        </div>
+        <p class="petit">0 = pas d'heure annoncée.</p>
+      </section>
+      <section class="carte-blanche">
+        <h2><span>Données personnelles</span></h2>
+        <label class="champ">Effacer nom, téléphone et adresse des tickets après (jours) <input id="r-conservation" type="number" min="1" max="365"></label>
+        <p class="petit">Les articles et montants restent pour les statistiques. Les conversations ne sont jamais enregistrées.</p>
+        <div class="actions admin-seul"><button id="btn-purger" class="discret">Effacer maintenant les données trop anciennes</button>
+          <span id="purge-msg" class="petit"></span></div>
+      </section>
+      <section class="carte-blanche">
+        <h2><span>Mon mot de passe</span></h2>
+        <div class="grille-form">
+          <label class="champ">Actuel <input id="m-actuel" type="password" autocomplete="current-password"></label>
+          <label class="champ">Nouveau (8 caractères min.) <input id="m-nouveau" type="password" autocomplete="new-password"></label>
+        </div>
+        <div class="actions"><button id="btn-mdp" class="bouton petit">Changer</button> <span id="mdp-msg" class="petit"></span></div>
+      </section>
+      <section class="carte-blanche admin-seul">
+        <h2><span>Comptes</span></h2>
+        <table class="tableau-bord" id="comptes"><thead><tr><th>Identifiant</th><th>Nom</th><th>Rôle</th><th></th></tr></thead><tbody></tbody></table>
+        <div class="grille-form">
+          <label class="champ">Identifiant <input id="n-identifiant" maxlength="40"></label>
+          <label class="champ">Nom affiché <input id="n-nom" maxlength="60"></label>
+          <label class="champ">Rôle <select id="n-role"><option value="restaurateur">Restaurateur (vue client)</option><option value="admin">Admin (tout)</option></select></label>
+          <label class="champ">Mot de passe <input id="n-mdp" type="password" autocomplete="new-password"></label>
+        </div>
+        <div class="actions"><button id="btn-compte" class="bouton petit">Créer le compte</button> <span id="compte-msg" class="petit"></span></div>
       </section>
     </aside>
   </div>

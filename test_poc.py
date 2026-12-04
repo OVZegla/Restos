@@ -26,11 +26,14 @@ from aiohttp.test_utils import TestClient, TestServer
 ICI = Path(__file__).resolve().parent
 sys.path.insert(0, str(ICI / "outils"))
 
+import comptes  # noqa: E402
 import cuisine  # noqa: E402
+import reglages  # noqa: E402
 from commande import (MoteurCommande, Service, analyser_confirmation, extraire_total, heure_parlee,  # noqa: E402
                       instructions, lire_heure, outils)
 from faux_openai import CLE_VALIDE, FauxOpenAI  # noqa: E402
-from menu import Carte, PrixIllisible, euros, euros_parle, prix_en_centimes  # noqa: E402
+from menu import (Carte, PrixIllisible, depuis_catalogue, euros, euros_parle, prix_en_centimes,  # noqa: E402
+                  valider_carte_maison)
 from panier import ErreurPanier, Panier, chiffrer  # noqa: E402
 from serveur import CLE_GESTION, creer_app, creer_app_webhook  # noqa: E402
 from voix import Config, masquer, verifier_signature  # noqa: E402
@@ -525,12 +528,19 @@ async def _demarrer(dossier, faux: FauxOpenAI | None, **cfg):
         await so.start_server()
         serveurs.append(so)
         base = str(so.make_url("")).rstrip("/")
+    role = cfg.pop("role", "admin")
     carte = Carte(dossier, env={})
     carte.charger(forcer=True)
     c = Config(cle=cfg.pop("cle", CLE_VALIDE), base_api=base, **cfg)
     app = creer_app(c, carte)
     client = TestClient(TestServer(app))
     await client.start_server()
+    if role:
+        if not any(u["identifiant"] == f"test-{role}" for u in comptes.liste()):
+            comptes.creer(f"test-{role}", "motdepasse-test", role)
+        r = await client.post("/api/connexion", json={"identifiant": f"test-{role}", "mot_de_passe": "motdepasse-test"},
+                              headers=_h())
+        assert r.status == 200, await r.text()
     return client, app, serveurs
 
 
@@ -895,17 +905,19 @@ def test_service_depuis_env_et_outils():
     sv = Config.depuis_env({"DEMANDER_NOM": "0", "DELAI_RETRAIT_MIN": "0", "LIVRAISON": "1",
                             "DELAI_LIVRAISON_MIN": "35"}).service
     assert (sv.demander_nom, sv.delai_retrait_min, sv.livraison, sv.delai_livraison_min) == (False, 0, True, 35)
+    assert Config.depuis_env({"MODES": "livraison,sur_place"}).service.modes == ("sur_place", "livraison")
     terminer = lambda o: next(x for x in o if x["name"] == "terminer_commande")["parameters"]["properties"]  # noqa: E731
     assert set(terminer(outils(Service()))) == {"nom", "heure"}
-    assert set(terminer(outils(Service(livraison=True)))) == {"nom", "heure", "mode", "adresse"}
+    assert set(terminer(outils(Service(modes=("emporter", "livraison"))))) == {"nom", "heure", "mode", "adresse"}
+    assert set(terminer(outils(Service(modes=("sur_place", "emporter"))))) == {"nom", "heure", "mode"}
     assert set(terminer(outils(Service()))) == {"nom", "heure"}  # la liste partagée n'a pas été modifiée
 
 
 def test_consignes_selon_le_service(catalogue):
     assert "À emporter" not in instructions(catalogue, "telephone", Service())
     i = instructions(catalogue, "telephone", Service(demander_nom=True))
-    assert "dernière question (nom)" in i and "livraison" not in i.split("Carte de")[0]
-    i = instructions(catalogue, "telephone", Service(demander_nom=True, livraison=True))
+    assert "dernière question (nom)" in i and "en livraison" not in i.split("Carte de")[0]
+    i = instructions(catalogue, "telephone", Service(demander_nom=True, modes=("emporter", "livraison")))
     assert "à emporter ou en livraison" in i and "(mode, adresse, nom)" in i
 
 
@@ -957,7 +969,7 @@ def test_heure_demandee_par_le_client(catalogue, dossier_fictif):
 
 def test_livraison_adresse_nom_et_correction(catalogue, dossier_fictif):
     async def scenario():
-        sv = Service(demander_nom=True, delai_retrait_min=15, livraison=True, delai_livraison_min=40)
+        sv = Service(demander_nom=True, delai_retrait_min=15, modes=("emporter", "livraison"), delai_livraison_min=40)
         m = MoteurCommande("appel-l", "telephone", catalogue, horloge=Horloge(), service=sv, horloge_murale=lambda: SOIR)
         await _dire(m, "u1", "Une eau, c'est tout.")
         s = await _outils(m, "r1", [("c1", "ajouter_article", {"article_id": "EAU", "quantite": 1}),
@@ -1054,15 +1066,251 @@ def test_ancienne_base_migree(tmp_path):
 
 def test_api_statistiques_et_service(dossier_fictif):
     async def scenario():
-        client, app, sv = await _demarrer(dossier_fictif, None, service=Service(demander_nom=True, livraison=True))
+        client, app, sv = await _demarrer(dossier_fictif, None, service=Service(demander_nom=True, modes=("emporter", "livraison")))
         try:
             st = await (await client.get("/api/statistiques?jours=7", headers=_h())).json()
             assert st["periode"]["jours"] == 7 and st["appels"] == 0 and st["taux_commande"] is None
             e = await (await client.get("/api/etat", headers=_h())).json()
-            assert e["service"]["livraison"] is True and "livraison proposée" in e["service"]["resume"]
+            assert "livraison" in e["service"]["modes"] and "livraison en 40 min" in e["service"]["resume"]
             r = await client.get("/api/statistiques", headers={"Host": "x.trycloudflare.com"})
             assert r.status == 403  # privé même derrière un tunnel
         finally:
+            await _fermer(client, sv)
+
+    lancer(scenario())
+
+
+def test_sur_place_et_mode_refuse(catalogue, dossier_fictif):
+    async def scenario():
+        sv = Service(delai_retrait_min=10, modes=("sur_place", "emporter"))
+        m = MoteurCommande("appel-sp", "telephone", catalogue, horloge=Horloge(), service=sv, horloge_murale=lambda: SOIR)
+        await _dire(m, "u1", "Une eau, c'est tout.")
+        s = await _outils(m, "r1", [("c1", "ajouter_article", {"article_id": "EAU", "quantite": 1}),
+                                    ("c2", "terminer_commande", {})])
+        assert _res(s, "c2")["dire"] == "Sur place ou à emporter ?"
+        await _dire(m, "u2", "Vous livrez ?")
+        s = await _outils(m, "r2", [("c3", "terminer_commande", {"mode": "livraison"})])
+        assert _res(s, "c3")["dire"] == "Désolée, nous ne livrons pas. Sur place ou à emporter ?"
+        await _dire(m, "u3", "Sur place alors.")
+        s = await _outils(m, "r3", [("c4", "terminer_commande", {"mode": "sur_place"})])
+        assert _res(s, "c4")["dire"] == ("Parfait ! 1 Eau plate 50 cl. Ce sera prêt vers 19 heures 45. "
+                                         "Ça fera 1 euro 80 à régler au comptoir. À bientôt !")
+        assert m.recap["mode"] == "sur_place"
+        i = instructions(catalogue, "telephone", sv)
+        assert "Pas de livraison" in i and "Sur place : les commandes" not in i
+
+    lancer(scenario())
+
+
+# --------------------------------------------------------------------------- comptes, rôles, réglages, carte modifiable
+def test_comptes_mots_de_passe_et_limite(dossier_fictif):
+    u = comptes.creer("patron", "motdepasse-1", "admin", "Chez Toto (admin)")
+    assert u["role"] == "admin" and comptes.nombre() == 1
+    stocke = cuisine.connexion().execute("SELECT mdp FROM utilisateurs").fetchone()[0]
+    assert "motdepasse-1" not in stocke and stocke.startswith("pbkdf2_sha256$")
+    with pytest.raises(ValueError):
+        comptes.creer("Patron", "autre-mdp-123", "admin")  # identifiant déjà pris (sans tenir compte des majuscules)
+    with pytest.raises(ValueError):
+        comptes.creer("demo", "court", "restaurateur")
+    u2, jeton = comptes.connecter("patron", "motdepasse-1", "ip-a")
+    assert comptes.utilisateur(jeton)["identifiant"] == "patron"
+    comptes.deconnecter(jeton)
+    assert comptes.utilisateur(jeton) is None
+    for _ in range(5):
+        assert comptes.connecter("patron", "faux", "ip-b") is None
+    with pytest.raises(PermissionError):
+        comptes.connecter("patron", "motdepasse-1", "ip-b")
+    with pytest.raises(ValueError):
+        comptes.supprimer(u["id"])  # dernier admin
+
+
+def test_connexion_obligatoire_et_vue_restaurateur(dossier_fictif):
+    async def scenario():
+        client, app, sv = await _demarrer(dossier_fictif, None, role=None)
+        try:
+            r = await client.get("/api/premier-demarrage", headers=_h())
+            assert (await r.json())["necessaire"] is True
+            r = await client.get("/", headers=_h(), allow_redirects=False)
+            assert r.status == 302 and r.headers["Location"] == "/connexion"
+            assert (await client.get("/api/tickets", headers=_h())).status == 401
+            assert (await client.get("/connexion", headers=_h())).status == 200
+            r = await client.post("/api/premier-demarrage", headers=_h(), json={
+                "identifiant": "admin", "mot_de_passe": "admin-secret-1", "mot_de_passe_demo": "demo-secret-1"})
+            assert r.status == 200 and "HttpOnly" in r.headers["Set-Cookie"] and "SameSite=Strict" in r.headers["Set-Cookie"]
+            assert (await client.get("/", headers=_h())).status == 200
+            r = await client.post("/api/premier-demarrage", headers=_h(), json={"mot_de_passe": "x" * 10})
+            assert r.status == 409
+            assert {(u["identifiant"], u["role"]) for u in comptes.liste()} == {("admin", "admin"), ("demo", "restaurateur")}
+            e = await (await client.get("/api/etat", headers=_h())).json()
+            assert e["utilisateur"]["role"] == "admin" and "modele" in e
+            # compte démo : vue client, sans infos techniques
+            await client.post("/api/deconnexion", headers=_h())
+            assert (await client.get("/api/etat", headers=_h())).status == 401
+            r = await client.post("/api/connexion", headers=_h(), json={"identifiant": "demo", "mot_de_passe": "mauvais"})
+            assert r.status == 401
+            r = await client.post("/api/connexion", headers=_h(), json={"identifiant": "demo", "mot_de_passe": "demo-secret-1"})
+            assert r.status == 200
+            e = await (await client.get("/api/etat", headers=_h())).json()
+            assert e["utilisateur"]["role"] == "restaurateur" and "modele" not in e and "salutation" not in e
+            st = await (await client.get("/api/statistiques", headers=_h())).json()
+            assert "cout_total_usd" not in st and "commandes" in st
+            for chemin in ("/api/diagnostic", "/api/appels", "/api/comptes"):
+                assert (await client.get(chemin, headers=_h())).status == 403, chemin
+            assert (await client.post("/api/verifier", headers=_h(), json={"lignes": []})).status == 403
+            assert (await client.get("/api/reglages", headers=_h())).status == 200  # le restaurateur règle son service
+            # mode admin depuis le compte démo : mot de passe d'un admin
+            assert (await client.post("/api/mode-admin", headers=_h(), json={"mot_de_passe": "demo-secret-1"})).status == 401
+            r = await client.post("/api/mode-admin", headers=_h(), json={"mot_de_passe": "admin-secret-1"})
+            u = (await r.json())["utilisateur"]
+            assert u["role"] == "admin" and u["mode_admin"] and u["identifiant"] == "demo"
+            assert (await client.get("/api/diagnostic", headers=_h())).status == 200
+            assert "cout_total_usd" in await (await client.get("/api/statistiques", headers=_h())).json()
+            await client.post("/api/mode-admin/quitter", headers=_h())
+            assert (await client.get("/api/diagnostic", headers=_h())).status == 403
+        finally:
+            await _fermer(client, sv)
+
+    lancer(scenario())
+
+
+def test_reglages_horaires_et_fermeture(dossier_fictif):
+    with pytest.raises(ValueError):
+        reglages.enregistrer({"modes": []})
+    with pytest.raises(ValueError):
+        reglages.enregistrer({"horaires": {"lundi": [["25:00", "14:00"]]}})
+    with pytest.raises(ValueError):
+        reglages.enregistrer({"inconnu": 1})
+    reglages.enregistrer({"modes": ["livraison", "sur_place"], "delai_retrait_min": 20, "nom_restaurant": "  Chez  Toto ",
+                          "horaires": {"jeudi": [["11:30", "14:00"], ["18:00", "01:00"]], "vendredi": [["11:30", "14:00"]]}})
+    sv = reglages.service(Service(demander_nom=True))
+    assert sv.modes == ("sur_place", "livraison") and sv.delai_retrait_min == 20 and sv.demander_nom
+    assert reglages.lire("nom_restaurant") == "Chez Toto"
+    jeudi = datetime(2026, 12, 3)  # un jeudi
+    assert reglages.est_ouvert(sv, jeudi.replace(hour=12))
+    assert not reglages.est_ouvert(sv, jeudi.replace(hour=15))
+    assert reglages.est_ouvert(sv, datetime(2026, 12, 4, 0, 30))  # plage 18:00-01:00 du jeudi
+    assert reglages.phrase_fermeture(sv, "Chez Toto", jeudi.replace(hour=15)) == (
+        "Bonjour, ici l'assistante IA de Chez Toto. Nous sommes fermés pour le moment. Nous ouvrons à 18 heures. À bientôt !")
+    assert "Nous ouvrons demain à 11 heures 30" in reglages.phrase_fermeture(sv, None, datetime(2026, 12, 2, 15))
+    assert "Nous ouvrons jeudi à 11 heures 30" in reglages.phrase_fermeture(sv, None, datetime(2026, 12, 4, 15))
+    assert reglages.est_ouvert(Service())  # aucun horaire saisi : toujours ouvert
+    reglages.enregistrer({"commandes_actives": False})
+    sv = reglages.service(Service())
+    assert not reglages.est_ouvert(sv, jeudi.replace(hour=12))
+    assert "ne prenons pas de commandes" in reglages.phrase_fermeture(sv, "X")
+
+
+def test_carte_maison_ruptures_et_nom(dossier_fictif):
+    carte = Carte(dossier_fictif, env={}, reglages=reglages.lire_tout)
+    cat = carte.charger(forcer=True)
+    assert cat["source"]["type"] == "fictif"
+    maison = depuis_catalogue(carte.catalogue_fichier)
+    burger = next(a for a in maison["articles"] if a["id"] == "BURGER")
+    assert [v["id"] for v in burger["variantes"]] == ["seul", "menu"] and not any(c.get("id") == "boisson" for c in burger["choix"])
+    with pytest.raises(ValueError, match="prix"):
+        valider_carte_maison({"articles": [{"nom": "Frite", "categorie": "Frites", "variantes": [{"libelle": "", "prix": 0}]}]})
+    with pytest.raises(ValueError, match="sauce"):
+        valider_carte_maison({"articles": [{"nom": "Kebab", "categorie": "Kebabs", "sauce": True,
+                                            "variantes": [{"libelle": "", "prix": 700}]}]})
+    maison["articles"].append({"nom": "Kebab", "categorie": "Kebabs", "sauce": True,
+                               "variantes": [{"libelle": "", "prix": 700}, {"libelle": "en menu", "prix": 950}],
+                               "options": [{"libelle": "en américain", "prix": 100}]})
+    maison["sauces"] = ["Andalouse", "Samouraï"]
+    propre = valider_carte_maison(maison)
+    kebab = propre["articles"][-1]
+    assert kebab["id"].startswith("A") and [(v["id"], v["libelle"]) for v in kebab["variantes"]] == [("seul", "seul"), ("menu", "en menu")]
+    assert kebab["options"][0]["id"] == "americain"
+    reglages.enregistrer_carte_maison(propre)
+    reglages.enregistrer({"source_carte": "maison", "nom_restaurant": "Chez Toto", "ruptures": ["FRITE"]})
+    cat = carte.charger()
+    assert cat["source"]["type"] == "maison" and cat["restaurant"] == "Chez Toto"
+    k = next(a for a in cat["articles"] if a["nom"] == "Kebab")
+    assert k["choix"][0]["id"] == "sauce" and k["choix"][0]["valeurs"] == ["Andalouse", "Samouraï", "sans sauce"]
+    assert any(c["id"] == "boisson" for c in k["choix"])  # boisson du menu demandée automatiquement
+    assert not next(a for a in cat["articles"] if a["id"] == "FRITE")["disponible"] and "FRITE" in cat["ruptures"]
+    with pytest.raises(ErreurPanier):
+        Panier(cat).ajouter("FRITE", 1, "petite")
+    l = Panier(cat).ajouter(k["id"], 1, "menu", ["americain"], {"sauce": "samouraï", "boisson": cat["regles_comptoir"]["boissons"][0]})
+    assert l["sous_total"] == 1050
+    reglages.enregistrer({"source_carte": "excel", "ruptures": []})
+    assert carte.charger()["source"]["type"] == "fictif"
+
+
+def test_api_carte_maison_et_ruptures(dossier_fictif):
+    async def scenario():
+        client, app, sv = await _demarrer(dossier_fictif, None, role="restaurateur")
+        try:
+            d = await (await client.get("/api/carte-maison", headers=_h())).json()
+            assert d["existe"] is False and len(d["carte"]["articles"]) == 8  # point de départ : la carte actuelle
+            d["carte"]["articles"][0]["variantes"][0]["prix"] = 270
+            r = await client.post("/api/carte-maison", headers=_h(), json={"carte": d["carte"]})
+            assert r.status == 200, await r.text()
+            assert (await r.json())["resume"]["type"] == "maison"
+            c = await (await client.get("/api/carte", headers=_h())).json()
+            assert next(a for a in c["articles"] if a["id"] == "FRITE")["variantes"][0]["prix"] == 270
+            r = await client.post("/api/carte-maison", headers=_h(), json={"carte": {"articles": [
+                {"nom": "Frite", "categorie": "Frites", "variantes": [{"prix": None}]}]}})
+            assert r.status == 400 and "prix" in (await r.json())["erreur"]
+            r = await client.post("/api/ruptures", headers=_h(), json={"article_id": "BURGER", "disponible": False})
+            assert (await r.json())["ruptures"] == ["BURGER"]
+            c = await (await client.get("/api/carte", headers=_h())).json()
+            assert not next(a for a in c["articles"] if a["id"] == "BURGER")["disponible"]
+            await client.post("/api/ruptures", headers=_h(), json={"article_id": "BURGER", "disponible": True})
+            r = await client.post("/api/reglages", headers=_h(), json={"nom_restaurant": "Chez Toto", "modes": ["sur_place", "emporter"]})
+            rg = (await r.json())["reglages"]
+            assert rg["nom_restaurant"] == "Chez Toto" and rg["modes"] == ["sur_place", "emporter"]
+            e = await (await client.get("/api/etat", headers=_h())).json()
+            assert e["carte"]["restaurant"] == "Chez Toto" and "sur place" in e["service"]["resume"]
+        finally:
+            await _fermer(client, sv)
+
+    lancer(scenario())
+
+
+def test_purge_rgpd(dossier_fictif):
+    lignes = [{"sous_total": 200}]
+    cuisine.enregistrer_ticket("vieux", "telephone", lignes, 200, client="+33611111111", nom="Dupont", adresse="1 rue A",
+                               confirmation="fin : « merci »")
+    cuisine.enregistrer_ticket("recent", "telephone", lignes, 200, client="+33622222222", nom="Martin")
+    c = cuisine.connexion()
+    c.execute("UPDATE tickets SET jour='2026-10-01' WHERE appel_id='vieux'")
+    c.commit()
+    c.close()
+    assert cuisine.purger_donnees_personnelles(30, maintenant=datetime(2026, 12, 4)) == 1
+    v, r = cuisine.ticket_par_appel("vieux"), cuisine.ticket_par_appel("recent")
+    assert (v["nom"], v["client"], v["adresse"], v["confirmation"], v["total"]) == (None, None, None, None, 200)
+    assert r["nom"] == "Martin" and r["client"] == "+33622222222"
+    assert cuisine.purger_donnees_personnelles(30, maintenant=datetime(2026, 12, 4)) == 0
+
+
+def test_telephone_ferme_annonce_puis_raccroche(dossier_fictif):
+    async def scenario():
+        reglages.enregistrer({"commandes_actives": False})
+        faux = FauxOpenAI()
+        client, app, sv = await _demarrer(dossier_fictif, faux, secret_webhook=SECRET)
+        wh = TestClient(TestServer(creer_app_webhook(app[CLE_GESTION])))
+        await wh.start_server()
+        try:
+            corps = json.dumps({"object": "event", "id": "evt_f", "type": "realtime.call.incoming",
+                                "data": {"call_id": "rtc_sip_f", "sip_headers": []}}).encode()
+            ts = str(int(time.time()))
+            ent = {"webhook-id": "wh_f", "webhook-timestamp": ts, "webhook-signature": _signer(SECRET, "wh_f", ts, corps),
+                   "Content-Type": "application/json"}
+            assert (await wh.post("/webhook", data=corps, headers=ent)).status == 200
+            await asyncio.sleep(0.3)
+            accept = faux.actions("accept")[0][2]
+            assert accept["tools"] == [] and accept["audio"]["input"]["turn_detection"]["create_response"] is False
+            canal = faux.canaux["rtc_sip_f"]
+            await asyncio.wait_for(canal.connecte.wait(), 3)
+            rc = await canal.attendre(lambda e: e.get("type") == "response.create")
+            assert "ne prenons pas de commandes" in rc["response"]["instructions"]
+            await canal.reponse_vocale("r1", "Bonjour… Nous ne prenons pas de commandes par téléphone pour le moment.")
+            await asyncio.sleep(1.4)
+            assert len(faux.actions("hangup")) == 1 and cuisine.tickets() == []
+            await asyncio.sleep(0.2)
+            assert cuisine.appels()[0]["etape"] == "ferme"
+        finally:
+            await wh.close()
             await _fermer(client, sv)
 
     lancer(scenario())

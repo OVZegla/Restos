@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Cuisine — tickets</title>
+<title>Cuisine · Symp's</title>
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/style.css">
 <style>
@@ -17,7 +17,7 @@
                 linear-gradient(45deg, transparent 8px, #fff 0) 0 0 / 16px 12px repeat-x; }
   .tk::before { content: "À PRÉPARER"; display: block; background: var(--bleu); color: #fff; font-weight: 800; font-size: .74rem;
     letter-spacing: .12em; padding: 7px 18px; border-radius: 12px 12px 0 0; }
-  .tk.pret::before { content: "PRÊT — EN ATTENTE DU CLIENT"; background: var(--vert); }
+  .tk.pret::before { content: "PRÊT"; background: var(--vert); }
   .tk.retire { opacity: .45; } .tk.retire::before { content: "RETIRÉ"; background: #8a8a85; }
   .tk.nouveau { animation: flash 1s 3; }
   @keyframes flash { 50% { box-shadow: 0 0 0 5px var(--rouge), var(--ombre); } }
@@ -35,6 +35,16 @@
   .tk .bas { display: flex; justify-content: space-between; align-items: center; font-weight: 850; font-size: 1.15rem; letter-spacing: -.02em; }
   .tk .bas button { font: inherit; font-size: 1rem; font-weight: 750; border: 0; border-radius: 10px; padding: 11px 22px; cursor: pointer; background: var(--bleu); color: #fff; }
   .tk.pret .bas button { background: var(--encre); }
+  .badge.sur-place { background: var(--bleu); color: #fff; }
+  .entete { max-width: none; padding: 26px 28px 0; display: flex; align-items: flex-end; gap: 18px; flex-wrap: wrap; }
+  .entete h1 { margin: 0; }
+  details.ruptures { margin-left: auto; background: #fff; border-radius: 12px; box-shadow: var(--ombre); padding: 10px 16px; min-width: 260px; }
+  details.ruptures summary { cursor: pointer; font-weight: 750; }
+  details.ruptures .liste { max-height: 50vh; overflow: auto; margin-top: 8px; columns: 2 220px; }
+  details.ruptures h4 { margin: 8px 0 2px; font-size: .78rem; text-transform: uppercase; letter-spacing: .06em; color: var(--doux); break-after: avoid; }
+  details.ruptures label { display: flex; gap: 8px; align-items: center; padding: 3px 0; font-size: .95rem; cursor: pointer; break-inside: avoid; }
+  details.ruptures label.off { color: var(--doux); text-decoration: line-through; }
+  details.ruptures input { width: 18px; height: 18px; accent-color: var(--vert); }
 </style>
 </head>
 <body>
@@ -42,35 +52,63 @@
   <div class="barre-int">
     <a class="logo-symps" href="/"><img src="/static/logo-symps.svg" alt="Symp’s" width="122" height="48"></a>
     <div class="onglets"><a class="onglet" href="/">Appels</a><a class="onglet" href="/#carte">Carte</a><span class="onglet actif">Cuisine</span></div>
-    <span class="horloge">Actualisation toutes les 2 s — <span id="maj"></span></span>
+    <span class="horloge" id="maj"></span>
   </div>
 </nav>
-<div style="max-width:none;padding:26px 28px 0"><h1>Commandes</h1><p class="petit" style="margin:6px 0 0">Paiement au retrait ou à la livraison</p></div>
+<div class="entete"><h1>Commandes</h1>
+  <details class="ruptures" id="ruptures"><summary id="ruptures-titre">Ruptures</summary>
+    <p class="petit" style="margin:6px 0 0">Décochez ce qui manque : l'assistante ne le propose plus dès le prochain appel.</p>
+    <div class="liste" id="ruptures-liste"></div></details></div>
 <main><div id="tickets" class="tickets"><p>Aucun ticket aujourd'hui.</p></div></main>
 <script>
 "use strict";
 const euros = (c) => Math.floor(c / 100) + "," + String(c % 100).padStart(2, "0") + " €";
 const vus = new Set(); let premier = true;
 function el(tag, cls, txt) { const e = document.createElement(tag); if (cls) e.className = cls; if (txt !== undefined) e.textContent = txt; return e; }
+async function lire(url, options) {
+  const r = await fetch(url, options);
+  if (r.status === 401) { location.href = "/connexion"; throw new Error("connexion"); }
+  return r.json();
+}
+async function chargerRuptures() {
+  const r = await lire("/api/carte");
+  if (!r.ok) return;
+  const liste = document.getElementById("ruptures-liste");
+  const off = r.articles.filter((a) => !a.disponible).length;
+  document.getElementById("ruptures-titre").textContent = off ? `Ruptures (${off})` : "Ruptures";
+  let cat = null; const enfants = [];
+  for (const a of r.articles) {
+    if (a.categorie !== cat) { cat = a.categorie; enfants.push(el("h4", "", cat)); }
+    const lab = el("label", a.disponible ? "" : "off");
+    const i = document.createElement("input"); i.type = "checkbox"; i.checked = a.disponible;
+    i.onchange = async () => {
+      i.disabled = true;
+      await lire("/api/ruptures", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ article_id: a.id, disponible: i.checked }) });
+      chargerRuptures();
+    };
+    lab.append(i, a.nom); enfants.push(lab);
+  }
+  liste.replaceChildren(...enfants);
+}
 async function statut(id, s) {
-  await fetch(`/api/tickets/${id}/statut`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ statut: s }) });
+  await lire(`/api/tickets/${id}/statut`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ statut: s }) });
   charger();
 }
 async function charger() {
   try {
-    const r = await (await fetch("/api/tickets")).json();
+    const r = await lire("/api/tickets");
     const div = document.getElementById("tickets");
     if (!r.tickets.length) { div.replaceChildren(el("p", "", "Aucun ticket aujourd'hui.")); }
     else div.replaceChildren(...r.tickets.map((t) => {
       const c = el("div", "tk" + (t.statut === "prêt" ? " pret" : t.statut === "retiré" ? " retire" : "") + (!premier && !vus.has(t.id) ? " nouveau" : ""));
       vus.add(t.id);
       c.append(el("div", "num", "n° " + t.numero));
-      c.append(el("div", "petit", `${t.cree_le.slice(11, 16)} — ${t.canal === "telephone" ? "téléphone" + (t.client ? " " + t.client : "") : "test micro"} — ${t.statut}`));
+      c.append(el("div", "petit", `${t.cree_le.slice(11, 16)} · ${t.canal === "telephone" ? "Téléphone" + (t.client ? " " + t.client : "") : "Test micro"}`));
       if (t.nom) c.append(el("div", "client", "Au nom de " + t.nom));
-      const livraison = t.mode === "livraison";
-      if (livraison || t.heure_prevue) {
+      const livraison = t.mode === "livraison", surPlace = t.mode === "sur_place";
+      if (t.mode || t.heure_prevue) {
         const q = el("div", "quand");
-        q.append(el("span", "badge" + (livraison ? " livraison" : ""), livraison ? "Livraison" : "À emporter"));
+        q.append(el("span", "badge" + (livraison ? " livraison" : surPlace ? " sur-place" : ""), livraison ? "Livraison" : surPlace ? "Sur place" : "À emporter"));
         if (t.heure_prevue) q.append(el("span", "", (livraison ? "vers " : "pour ") + t.heure_prevue.replace(":", " h ")));
         c.append(q);
       }
@@ -86,10 +124,11 @@ async function charger() {
       return c;
     }));
     premier = false;
-    document.getElementById("maj").textContent = "dernière mise à jour " + new Date().toLocaleTimeString("fr-FR");
-  } catch (e) { document.getElementById("maj").textContent = "serveur injoignable — relancez python serveur.py"; }
+    document.getElementById("maj").textContent = "Mis à jour à " + new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+  } catch (e) { document.getElementById("maj").textContent = "Connexion perdue. Vérifiez que Symp's tourne sur l'ordinateur du restaurant."; }
 }
 charger(); setInterval(charger, 2000);
+chargerRuptures(); setInterval(() => { if (!document.getElementById("ruptures").open) chargerRuptures(); }, 30000);
 </script>
 </body>
 </html>

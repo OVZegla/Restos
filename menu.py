@@ -421,7 +421,8 @@ def _est_categorie(article: dict, *racines: str) -> bool:
     return any(c.startswith(r) for r in racines)
 
 
-def appliquer_regles_comptoir(articles: list[dict], a_verifier: list[dict], env: dict | None) -> dict:
+def appliquer_regles_comptoir(articles: list[dict], a_verifier: list[dict], env: dict | None,
+                              sauces_fixes: list[str] | None = None) -> dict:
     env = env or {}
     brut = env.get("SAUCE_CATEGORIES")
     categories = [c.strip() for c in (SAUCE_CATEGORIES_DEFAUT if brut is None else brut).split(",") if c.strip()]
@@ -436,8 +437,8 @@ def appliquer_regles_comptoir(articles: list[dict], a_verifier: list[dict], env:
             a["choix"].append({"id": "parfum", "libelle": "parfum", "valeurs": list(parfums), "obligatoire": True})
             avec_parfum.append(a["id"])
 
-    sauces: list[str] = []
-    for a in list(articles) + list(a_verifier):
+    sauces: list[str] = list(sauces_fixes or [])
+    for a in ([] if sauces_fixes is not None else list(articles) + list(a_verifier)):
         if not _est_categorie(a, "sauce"):
             continue
         noms = a["choix"][0]["valeurs"] if a.get("choix") else [a["libelle"]]
@@ -502,13 +503,160 @@ def charger_menu_fictif(chemin: Path = MENU_FICTIF, env: dict | None = None) -> 
     }
 
 
+# --------------------------------------------------------------------------- carte modifiable depuis la page
+_ID = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
+
+
+def _slug(texte: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", normaliser(texte)).strip("-")[:30] or "x"
+
+
+def _prix_saisi(v, quoi: str) -> int:
+    """Prix en centimes saisi sur la page : obligatoire et strictement positif (jamais 0 par défaut)."""
+    if isinstance(v, bool) or not isinstance(v, int) or not 1 <= v <= 100_000:
+        raise ValueError(f"{quoi} : prix manquant ou invalide (entre 0,01 € et 1 000 €).")
+    return v
+
+
+def valider_carte_maison(data: dict) -> dict:
+    """Contrôle la carte envoyée par l'éditeur. Lève ValueError avec un message en français."""
+    if not isinstance(data, dict) or not isinstance(data.get("articles"), list):
+        raise ValueError("Carte illisible.")
+    if len(data["articles"]) > 300:
+        raise ValueError("300 articles au maximum.")
+    sauces = [re.sub(r"\s+", " ", str(x)).strip()[:30] for x in data.get("sauces") or [] if str(x).strip()]
+    if len(sauces) > 30:
+        raise ValueError("30 sauces au maximum.")
+    vus, articles = set(), []
+    for n, a in enumerate(data["articles"], 1):
+        if not isinstance(a, dict):
+            raise ValueError(f"Article {n} illisible.")
+        nom = re.sub(r"\s+", " ", str(a.get("nom") or "")).strip()
+        cat = re.sub(r"\s+", " ", str(a.get("categorie") or "")).strip()
+        quoi = nom or f"Article {n}"
+        if not nom or len(nom) > 60:
+            raise ValueError(f"Article {n} : nom obligatoire (60 caractères au maximum).")
+        if not cat or len(cat) > 40:
+            raise ValueError(f"{quoi} : rubrique obligatoire (40 caractères au maximum).")
+        aid = str(a.get("id") or "")
+        if not _ID.match(aid) or aid in vus:
+            aid = next(f"A{i:03d}" for i in range(1, 10_000) if f"A{i:03d}" not in vus and
+                       all(str(x.get("id")) != f"A{i:03d}" for x in data["articles"]))
+        vus.add(aid)
+        brutes = a.get("variantes") or []
+        if not 1 <= len(brutes) <= 6:
+            raise ValueError(f"{quoi} : de 1 à 6 tailles ou formules, chacune avec son prix.")
+        variantes, ids = [], set()
+        for v in brutes:
+            lib = re.sub(r"\s+", " ", str(v.get("libelle") or "")).strip()[:30]
+            if len(brutes) > 1 and not lib and any("menu" in normaliser(x.get("libelle")) for x in brutes):
+                lib = "seul"  # « 7 € / en menu 9,50 € » : la version sans menu s'appelle « seul »
+            if len(brutes) > 1 and not lib:
+                raise ValueError(f"{quoi} : donnez un nom à chaque taille (ex. petite, grande, en menu).")
+            vid = str(v.get("id") or "")
+            if not _ID.match(vid) or vid in ids:
+                vid = "menu" if "menu" in normaliser(lib) else ("standard" if not lib else _slug(lib))
+            if vid in ids:
+                raise ValueError(f"{quoi} : deux tailles portent le même nom.")
+            ids.add(vid)
+            variantes.append({"id": vid, "libelle": lib, "prix": _prix_saisi(v.get("prix"), f"{quoi} {lib}".strip())})
+        options, ids = [], set()
+        for o in (a.get("options") or [])[:10]:
+            lib = re.sub(r"\s+", " ", str(o.get("libelle") or "")).strip()[:40]
+            if not lib:
+                raise ValueError(f"{quoi} : chaque supplément doit avoir un nom.")
+            oid = str(o.get("id") or "")
+            if not _ID.match(oid) or oid in ids:
+                oid = "americain" if "americain" in normaliser(lib) else _slug(lib)
+            if oid in ids:
+                raise ValueError(f"{quoi} : deux suppléments portent le même nom.")
+            ids.add(oid)
+            options.append({"id": oid, "libelle": lib, "prix": _prix_saisi(o.get("prix"), f"{quoi}, supplément {lib}")})
+        choix = []
+        for ch in (a.get("choix") or [])[:3]:
+            lib = re.sub(r"\s+", " ", str(ch.get("libelle") or "")).strip()[:30]
+            valeurs = [re.sub(r"\s+", " ", str(x)).strip()[:30] for x in ch.get("valeurs") or [] if str(x).strip()][:20]
+            if not lib and not valeurs:
+                continue
+            if not lib or not valeurs:
+                raise ValueError(f"{quoi} : un choix demandé au client a besoin d'un nom et d'au moins une valeur.")
+            if normaliser(lib) in ("sauce", "sauces", "boisson"):
+                raise ValueError(f"{quoi} : pour la sauce, cochez « Demander la sauce » ; la boisson du menu est demandée automatiquement.")
+            choix.append({"id": _slug(lib), "libelle": lib, "valeurs": valeurs, "obligatoire": True})
+        inclus = a.get("inclus") or []
+        if isinstance(inclus, str):
+            inclus = inclus.split(",")
+        articles.append({
+            "id": aid, "categorie": cat, "nom": nom, "libelle": nom, "variantes": variantes, "options": options,
+            "choix": choix, "sauce": bool(a.get("sauce")),
+            "inclus": [x.strip()[:30] for x in inclus if str(x).strip()][:6],
+            "remarque": str(a.get("remarque") or "").strip()[:200],
+            "disponible": a.get("disponible", True) is not False,
+        })
+    if any(a["sauce"] for a in articles) and not sauces:
+        raise ValueError("Des articles demandent la sauce : renseignez la liste des sauces proposées.")
+    return {"articles": articles, "sauces": sauces, "modifie_le": datetime.now().isoformat(timespec="seconds")}
+
+
+def depuis_catalogue(cat: dict) -> dict:
+    """Carte active (Excel ou fictive) -> carte modifiable : point de départ de l'éditeur."""
+    articles = []
+    for a in cat["articles"]:
+        sauce = any(c["id"] == "sauce" and c.get("comprise") for c in a["choix"])
+        articles.append({
+            "id": a["id"], "categorie": a["categorie"], "nom": a["nom"],
+            "variantes": [{"id": v["id"], "libelle": v["libelle"], "prix": v["prix"]} for v in a["variantes"]],
+            "options": [{"id": o["id"], "libelle": o["libelle"], "prix": o["prix"]} for o in a["options"]],
+            "choix": [{"libelle": c.get("libelle") or c["id"], "valeurs": c["valeurs"]} for c in a["choix"]
+                      if c["id"] not in ("sauce", "boisson")],
+            "sauce": sauce, "inclus": a.get("inclus", []), "remarque": a.get("remarque", ""),
+            "disponible": a.get("disponible", True),
+        })
+    return valider_carte_maison({"articles": articles, "sauces": cat.get("regles_comptoir", {}).get("sauces", [])})
+
+
+def charger_carte_maison(data: dict, env: dict | None = None) -> dict:
+    """Catalogue construit depuis la carte éditée sur la page (même format que l'Excel importé)."""
+    articles = json.loads(json.dumps(data["articles"]))
+    for a in articles:
+        a.setdefault("statut", "")
+        for v in a["variantes"]:
+            v["cellule"] = f"carte:{a['id']}/{v['id']}"
+        for o in a["options"]:
+            o["cellule"] = f"carte:{a['id']}/{o['id']}"
+    env2 = dict(env or {}, SAUCE_CATEGORIES="", CANETTES="")  # les règles sont explicites dans la carte
+    regles = appliquer_regles_comptoir(articles, [], env2, sauces_fixes=data.get("sauces") or [])
+    for a in articles:
+        if a.pop("sauce", False) and regles["sauces"] and not any(c["id"] == "sauce" for c in a["choix"]):
+            a["choix"].insert(0, {"id": "sauce", "libelle": "sauce", "valeurs": regles["sauces"] + ["sans sauce"],
+                                  "obligatoire": True, "comprise": True})
+            regles["articles_avec_sauce"].append(a["id"])
+    empreinte = hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    return {
+        "source": {"type": "maison", "fichier": "Carte Symp's", "feuille": None, "sha256": empreinte,
+                   "modifie_le": data.get("modifie_le"), "mtime": None},
+        "restaurant": "",
+        "articles": articles,
+        "nb_vendables": sum(1 for a in articles if a["disponible"]),
+        "ruptures": [a["id"] for a in articles if not a["disponible"]],
+        "a_verifier": [],
+        "remarques": ["Carte modifiée depuis la page (onglet Carte)."],
+        "avertissements": [],
+        "regles_comptoir": regles,
+    }
+
+
 # --------------------------------------------------------------------------- point d'entrée
 class Carte:
     """Carte active, rechargée automatiquement quand le fichier change."""
 
-    def __init__(self, dossier: Path = DOSSIER, env: dict | None = None):
+    def __init__(self, dossier: Path = DOSSIER, env: dict | None = None, reglages=None):
+        """reglages : fonction qui renvoie les réglages de la page (nom, source de carte, carte maison,
+        ruptures) ; None = carte du fichier seulement (tests, ligne de commande)."""
         self.dossier = Path(dossier)
         self.env = os.environ if env is None else env
+        self.reglages = reglages
+        self.catalogue_fichier: dict | None = None
         self.catalogue: dict | None = None
         self.erreur: str | None = None
         self._empreinte = None
@@ -524,10 +672,33 @@ class Carte:
             return ("excel", str(e), str(chemin), None)
 
     def charger(self, forcer: bool = False) -> dict | None:
-        emp = self._empreinte_actuelle()
+        r = self.reglages() if self.reglages else {}
+        maison = r.get("carte_maison") if r.get("source_carte") == "maison" else None
+        emp = (self._empreinte_actuelle(), json.dumps([r.get("nom_restaurant"), r.get("ruptures"),
+                                                       r.get("source_carte"), r.get("carte_maison")], sort_keys=True))
         if not forcer and emp == self._empreinte and (self.catalogue or self.erreur):
             return self.catalogue
         self._empreinte = emp
+        self._charger_fichier()
+        if maison:
+            try:
+                self.catalogue, self.erreur = charger_carte_maison(maison, self.env), None
+                self.catalogue["restaurant"] = (self.catalogue_fichier or {}).get("restaurant") or "Restaurant"
+            except Exception as e:
+                self.catalogue, self.erreur = None, f"Carte modifiée illisible : {type(e).__name__} : {e}"
+        if self.catalogue is not None:
+            if r.get("nom_restaurant"):
+                self.catalogue["restaurant"] = r["nom_restaurant"]
+            ruptures = set(r.get("ruptures") or [])
+            for a in self.catalogue["articles"]:
+                if a["id"] in ruptures:
+                    a["disponible"] = False
+            self.catalogue["nb_vendables"] = sum(1 for a in self.catalogue["articles"] if a.get("disponible", True))
+            self.catalogue["ruptures"] = [a["id"] for a in self.catalogue["articles"] if not a.get("disponible", True)]
+        return self.catalogue
+
+    def _charger_fichier(self):
+        emp = self._empreinte_actuelle()
         genre, err, chemin, _ = emp
         self.erreur = None
         if err:
@@ -536,12 +707,14 @@ class Carte:
         if genre == "aucun":
             self.catalogue = charger_menu_fictif(self.dossier / "menu.json" if (self.dossier / "menu.json").exists()
                                                  else MENU_FICTIF, self.env)
+            self.catalogue_fichier = self.catalogue
             return self.catalogue
         try:
             self.catalogue = importer_classeur(Path(chemin), self.env)
             if self.catalogue["nb_vendables"] == 0:
                 self.erreur = (f"Le classeur {Path(chemin).name} a été lu mais aucune ligne n'est vendable "
                                "(voir « à vérifier »).")
+            self.catalogue_fichier = self.catalogue
         except Exception as e:  # erreur visible sur la page et en console
             self.catalogue = None
             self.erreur = f"Lecture impossible de {Path(chemin).name} : {type(e).__name__} : {e}"

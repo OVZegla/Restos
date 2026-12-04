@@ -57,9 +57,28 @@ CREATE TABLE IF NOT EXISTS appels (
     erreur TEXT,
     etape TEXT
 );
+CREATE TABLE IF NOT EXISTS reglages (
+    cle TEXT PRIMARY KEY,
+    valeur TEXT NOT NULL,
+    modifie_le TEXT
+);
+CREATE TABLE IF NOT EXISTS utilisateurs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    identifiant TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    nom_affiche TEXT,
+    role TEXT NOT NULL,
+    mdp TEXT NOT NULL,
+    cree_le TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sessions (
+    jeton TEXT PRIMARY KEY,
+    utilisateur_id INTEGER NOT NULL,
+    expire_le TEXT NOT NULL
+);
 """
 # Colonnes ajoutées après la première version : ajoutées à une base existante sans rien perdre.
-COLONNES_AJOUTEES = {"tickets": ("nom", "mode", "adresse", "heure_prevue"), "appels": ("etape",)}
+COLONNES_AJOUTEES = {"tickets": ("nom", "mode", "adresse", "heure_prevue"), "appels": ("etape",),
+                     "sessions": ("admin_jusqu_a",)}
 _migrees: set[str] = set()
 
 
@@ -212,6 +231,8 @@ ETAPES = {
     "abus": "Raccroché (insultes, hors sujet)",
     "transfert": "Passé à l'équipe",
     "erreur": "Erreur technique",
+    "ferme": "Restaurant fermé (annoncé)",
+    "occupe": "Lignes occupées, passé au restaurant",
     "inconnue": "Non renseigné (ancien appel)",
 }
 
@@ -293,6 +314,22 @@ def statistiques(jours: int = 1, chemin: Path | None = None, maintenant: datetim
         "heures": heures,
         "derniers": derniers,
     }
+
+
+def purger_donnees_personnelles(jours: int, chemin: Path | None = None, maintenant: datetime | None = None) -> int:
+    """RGPD : efface nom, téléphone, adresse et dernière phrase du client des tickets de plus de `jours` jours.
+    Les articles et montants restent (statistiques). Retourne le nombre de tickets anonymisés."""
+    limite = ((maintenant or datetime.now()) - timedelta(days=max(1, int(jours)))).strftime("%Y-%m-%d")
+    with _verrou:
+        c = connexion(chemin)
+        try:
+            with c:
+                return c.execute(
+                    "UPDATE tickets SET nom=NULL, adresse=NULL, client=NULL, confirmation=NULL WHERE jour < ? AND "
+                    "(nom IS NOT NULL OR adresse IS NOT NULL OR client IS NOT NULL OR confirmation IS NOT NULL)",
+                    (limite,)).rowcount
+        finally:
+            c.close()
 
 
 def reinitialiser(chemin: Path | None = None):

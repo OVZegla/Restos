@@ -31,7 +31,8 @@ from urllib.parse import urlsplit
 import aiohttp
 
 import cuisine
-from commande import MoteurCommande, Service, consigne_salutation, instructions, outils
+import reglages
+from commande import MoteurCommande, Service, consigne_salutation, instructions, outils  # noqa: F401
 
 log = logging.getLogger("symps")
 
@@ -147,14 +148,25 @@ def vocabulaire(catalogue: dict) -> str:
             + ", ".join(noms))[:800]
 
 
-def config_session(catalogue: dict, canal: str, cfg: Config, voix: str | None = None) -> dict:
+def config_annonce(cfg: Config, voix: str | None = None) -> dict:
+    """Session minimale : une seule phrase (fermé, lignes occupées), aucun outil, aucune autre réponse."""
+    return {"type": "realtime", "model": cfg.modele, "output_modalities": ["audio"],
+            "instructions": "Tu es une assistante vocale française. Dis seulement la phrase demandée, puis plus rien.",
+            "audio": {"input": {"turn_detection": {"type": cfg.vad, "create_response": False, "interrupt_response": False}},
+                      "output": {"voice": voix or cfg.voix}},
+            "tools": [], "max_output_tokens": 300}
+
+
+def config_session(catalogue: dict, canal: str, cfg: Config, voix: str | None = None,
+                   service: Service | None = None) -> dict:
+    service = service or cfg.service
     td = {"type": cfg.vad, "interrupt_response": True, "create_response": True}
     if cfg.vad == "server_vad":
         td.update(silence_duration_ms=550, prefix_padding_ms=300)
     return {
         "type": "realtime",
         "model": cfg.modele,
-        "instructions": instructions(catalogue, canal, cfg.service),
+        "instructions": instructions(catalogue, canal, service),
         "output_modalities": ["audio"],
         "audio": {
             "input": {
@@ -165,7 +177,7 @@ def config_session(catalogue: dict, canal: str, cfg: Config, voix: str | None = 
             },
             "output": {"voice": voix or cfg.voix},
         },
-        "tools": outils(cfg.service),
+        "tools": outils(service),
         "tool_choice": "auto",
         # Garde-fou : une réponse ne peut pas dépasser ~50 s de parole (aucune phrase normale n'en approche).
         "max_output_tokens": 1200,
@@ -245,7 +257,8 @@ def verifier_signature(secret: str, entetes, corps: bytes, tolerance_s: int = 30
 
 # --------------------------------------------------------------------------- un appel
 class Appel:
-    def __init__(self, gestion: "Gestionnaire", call_id: str, canal: str, catalogue: dict, client: str | None = None):
+    def __init__(self, gestion: "Gestionnaire", call_id: str, canal: str, catalogue: dict, client: str | None = None,
+                 annonce: str | None = None, apres_annonce: str = "raccrocher"):
         self.g = gestion
         self.call_id = call_id
         self.id_local = call_id if canal == "telephone" else "nav_" + uuid.uuid4().hex[:12]
@@ -253,7 +266,11 @@ class Appel:
         self.moteur = MoteurCommande(call_id, canal, catalogue, client=client,
                                      transfert_possible=bool(gestion.cfg.cible_transfert),
                                      tarifs=gestion.cfg.tarifs, recap_final=gestion.cfg.recap_final,
-                                     service=gestion.cfg.service)
+                                     service=gestion.service())
+        # Annonce seule (fermé, lignes occupées) : une phrase, puis raccrocher ou passer l'équipe.
+        self.annonce, self.apres_annonce = annonce, apres_annonce
+        if annonce:
+            self.moteur.annonce = apres_annonce
         self.statut = "connexion"  # connexion | ecoute | client_parle | reflexion | assistante_parle | termine | erreur
         self.erreur: dict | None = None
         self.ws: aiohttp.ClientWebSocketResponse | None = None
@@ -287,7 +304,10 @@ class Appel:
                                               max_msg_size=16 * 1024 * 1024) as ws:
                 self.ws = ws
                 self.statut = "ecoute"
-                if saluer:
+                if self.annonce:
+                    await self.envoyer({"type": "response.create", "response": {
+                        "instructions": f"Dis exactement, d'un ton aimable : « {self.annonce} » Rien d'autre."}})
+                elif saluer:
                     await self.envoyer({"type": "response.create",
                                         "response": {"instructions": consigne_salutation(self.moteur.catalogue)}})
                 limite = asyncio.get_running_loop().call_later(cfg.duree_max_s, lambda: asyncio.ensure_future(
@@ -363,6 +383,17 @@ class Appel:
                 self._fin_programmee = True
                 asyncio.get_running_loop().call_later(1.0, lambda: asyncio.ensure_future(
                     self.raccrocher("propos hors sujet ou insultes répétés")))
+        # Annonce seule (fermé, lignes occupées) : la phrase jouée, on raccroche ou on passe l'équipe.
+        if self.annonce and not self._fin_programmee and (
+                typ == "output_audio_buffer.stopped" or (typ == "response.done" and not self.moteur.buffer_audio_observe)):
+            self._fin_programmee = True
+            if self.apres_annonce == "transferer":
+                self.moteur.transfert_demande = "toutes les lignes de l'assistante sont occupées"
+                self._transfert_fait = True
+                asyncio.ensure_future(self._transferer())
+            else:
+                asyncio.get_running_loop().call_later(1.0, lambda: asyncio.ensure_future(
+                    self.raccrocher("restaurant fermé, annonce jouée")))
         if typ in ("output_audio_buffer.stopped", "response.done") and self.moteur.transfert_demande \
                 and not self._transfert_fait:
             if typ == "output_audio_buffer.stopped" or not self.moteur.buffer_audio_observe:
@@ -450,6 +481,14 @@ class Gestionnaire:
                 raise traduire_erreur(r.status, texte, self.cfg)
             return texte
 
+    def service(self) -> Service:
+        """Service du moment : .env, puis réglages de la page (sans redémarrage)."""
+        try:
+            return reglages.service(self.cfg.service)
+        except Exception as e:  # base illisible : on garde le .env plutôt que de perdre l'appel
+            log.warning("Réglages illisibles, valeurs du .env utilisées : %s", masquer(e))
+            return self.cfg.service
+
     def _catalogue(self):
         c = self.carte.charger()
         if c is None or self.carte.erreur:
@@ -472,7 +511,8 @@ class Gestionnaire:
         await self.ouvrir()
         form = aiohttp.FormData()
         form.add_field("sdp", offre_sdp, content_type="application/sdp")
-        form.add_field("session", json.dumps(config_session(catalogue, "navigateur", self.cfg, voix), ensure_ascii=False),
+        form.add_field("session", json.dumps(config_session(catalogue, "navigateur", self.cfg, voix, self.service()),
+                                             ensure_ascii=False),
                        content_type="application/json")
         try:
             async with self.http.post(self.cfg.base_api + "/v1/realtime/calls", data=form,
@@ -532,15 +572,22 @@ class Gestionnaire:
         try:
             if not self.cfg.cle:
                 raise ErreurOpenAI(0, "cle_absente", "OPENAI_API_KEY absente", "")
-            if self.actifs() >= self.cfg.max_appels:
-                await self.post_json(f"/v1/realtime/calls/{call_id}/reject", {"status_code": 486})
-                log.info("Appel %s refusé : capacité atteinte", call_id)
-                return
             catalogue = self._catalogue()
-            appel = Appel(self, call_id, "telephone", catalogue, client=client)
+            sv = self.service()
+            annonce, apres = None, "raccrocher"
+            if self.actifs() >= self.cfg.max_appels:
+                if not self.cfg.cible_transfert:
+                    await self.post_json(f"/v1/realtime/calls/{call_id}/reject", {"status_code": 486})
+                    log.info("Appel %s refusé : capacité atteinte", call_id)
+                    return
+                annonce, apres = "Toutes nos lignes sont occupées, je vous passe le restaurant.", "transferer"
+            elif not reglages.est_ouvert(sv):
+                annonce = reglages.phrase_fermeture(sv, catalogue["restaurant"])
+            appel = Appel(self, call_id, "telephone", catalogue, client=client, annonce=annonce, apres_annonce=apres)
             self.appels[appel.id_local] = appel
             await self.post_json(f"/v1/realtime/calls/{call_id}/accept",
-                                 config_session(catalogue, "telephone", self.cfg))
+                                 config_annonce(self.cfg) if annonce else
+                                 config_session(catalogue, "telephone", self.cfg, service=sv))
             appel.tache = asyncio.ensure_future(appel.piloter())
         except ErreurOpenAI as e:
             log.warning("Appel téléphonique %s non pris : %s", call_id, e.message)

@@ -1,7 +1,8 @@
 # Assistant vocal restaurant — POC Symp's
 
-Prise de commande à emporter au micro (navigateur) ou au téléphone (Twilio → OpenAI SIP), avec
-panier, prix et ticket cuisine décidés **par le serveur Python** à partir du classeur Excel du restaurant.
+Prise de commande sur place, à emporter ou en livraison, au micro (navigateur) ou au téléphone
+(Twilio → OpenAI SIP), avec panier, prix et ticket cuisine décidés **par le serveur Python** à partir
+de la carte du restaurant (classeur Excel ou carte modifiée sur la page).
 
 ---
 
@@ -102,6 +103,7 @@ le Bloc-notes propose d'enregistrer sous `.env.txt`, choisissez « Type : Tous l
 
 1. Double-cliquez `Lancer.bat` / `lancer.command`, ou lancez `python serveur.py` (ou `.venv\Scripts\python serveur.py`). Laissez la fenêtre ouverte.
 2. Ouvrez **http://localhost:8080** dans Chrome, Edge ou Firefox (`localhost`, pas une adresse IP).
+   Au premier lancement, la page crée les comptes (voir 1.6), puis demande de se connecter.
 3. Facultatif : cliquez sur « Vérifier la clé et les modèles (gratuit) ». La réponse attendue est
    `gpt-realtime-2.1-mini accessible, gpt-transcribe accessible`.
 4. Cliquez sur **🎙️ Tester au micro** et autorisez le micro. Un casque évite l'écho.
@@ -112,6 +114,49 @@ le Bloc-notes propose d'enregistrer sous `.env.txt`, choisissez « Type : Tous l
 Le bandeau d'état indique en permanence : *Le micro écoute*, *Vous parlez*,
 *L'assistante parle (vous pouvez l'interrompre)*, *Connexion…* ou *Erreur*, avec une action
 de récupération (micro refusé, clé invalide, quota épuisé, modèle inaccessible, connexion perdue).
+
+### 1.6 Comptes, compte démo et mode admin
+
+Tout est derrière une connexion (identifiant et mot de passe, 8 caractères minimum). Au **premier
+lancement**, la page propose de créer :
+
+| Compte | Rôle | Ce qu'il voit |
+|---|---|---|
+| `admin` (modifiable) | Admin | tout : coûts IA, vérification Excel, diagnostic, voix, gestion des comptes |
+| `demo` (facultatif) | Restaurateur | la vue du client : appels, carte, ruptures, tickets, tableau de bord sans coûts, réglages |
+
+**Mode admin depuis le compte démo** : connecté en `demo`, cliquez sur « Mode admin » (en haut à
+droite) et tapez le mot de passe d'un compte admin. La session passe en vue admin (pastille ADMIN)
+pendant 12 heures au plus ; « Quitter le mode admin » revient à la vue client. Pratique pour une
+démonstration : on montre la vue du restaurateur, puis on ouvre les coulisses sans se déconnecter.
+
+- Mots de passe hachés (PBKDF2-SHA256), jamais stockés en clair ; 5 essais ratés en 5 minutes bloquent 5 minutes.
+- Session de 30 jours dans un cookie protégé (HttpOnly, SameSite=Strict).
+- Réglages > Comptes (admin) : créer, supprimer, changer le mot de passe d'un compte.
+- Mot de passe oublié : un admin le change depuis Réglages > Comptes. Si plus aucun admin ne peut
+  se connecter, supprimez `commandes.db` (les tickets sont perdus) ou demandez de l'aide.
+
+### 1.7 Utilisation au quotidien (vue restaurateur)
+
+| Onglet | Usage |
+|---|---|
+| **Carte** | interrupteur « en vente » par article (rupture immédiate), « Modifier » (nom, prix, tailles, suppléments, sauce, choix), « + Ajouter un article », liste des sauces |
+| **Réglages** | nom annoncé, pause des commandes, horaires par jour, modes (sur place, à emporter, livraison), « À quel nom ? », délais, conservation des données |
+| **Tableau de bord** | appels, commandes, chiffre d'affaires, heures de pointe, articles vendus |
+| **Cuisine** (`/cuisine`) | tickets en direct, « Prêt » puis « Retiré », panneau « Ruptures » |
+
+- **Carte** : la première modification copie la carte Excel en « carte maison », modifiable sur la
+  page ; le classeur n'est plus lu ensuite (un admin peut y revenir : Carte > Configuration). Un prix
+  vide ou nul est refusé. Une taille nommée « en menu » déclenche la question de la boisson ; un
+  supplément « en américain » déclenche la proposition « Vous le voulez en américain ? ».
+- **Horaires** : hors plages, l'assistante répond « Nous sommes fermés pour le moment. Nous ouvrons
+  demain à 11 heures 30. » puis raccroche. Tout vide = toujours ouvert. Le test au micro ignore les horaires.
+- **Pause** : décocher « Prendre les commandes par téléphone » (rush, fermeture exceptionnelle) ;
+  un bandeau le rappelle sur la page avec un bouton « Reprendre les commandes ».
+- **Données personnelles (RGPD)** : nom, numéro et adresse sont effacés des tickets après le
+  nombre de jours choisi (30 par défaut), au démarrage puis toutes les 6 heures. Articles et
+  montants restent pour les statistiques. Les conversations ne sont jamais écrites sur disque.
+- Ce qui est enregistré sur la page remplace les valeurs du `.env`, sans redémarrage.
 
 ---
 
@@ -137,13 +182,14 @@ commande part quand même. Au téléphone, l'appel est raccroché ensuite.
 
 Calcul : Toto Burger 8,00 € (`Menu POC!D20`) + Canettes 1,50 € (`Menu POC!D54`) = **9,50 €**.
 
-### Nom, heure de retrait et livraison (réglages dans `.env`)
+### Nom, heure de retrait et livraison (onglet Réglages, valeurs de départ dans `.env`)
 
 | Réglage | Par défaut | Effet |
 |---|---|---|
 | `DEMANDER_NOM` | `1` | « À quel nom ? » juste avant la phrase de fin ; le nom est sur le ticket |
 | `DELAI_RETRAIT_MIN` | `15` | heure annoncée = maintenant + délai, arrondie aux 5 minutes (`0` : aucune heure) |
-| `LIVRAISON` | `0` | `1` : « À emporter ou en livraison ? », puis « Quelle est l'adresse de livraison ? » |
+| `MODES` | `emporter` | parmi `sur_place,emporter,livraison` ; plusieurs : « Sur place ou à emporter ? » ; livraison : l'adresse est demandée |
+| `LIVRAISON` | `0` | ancien réglage, équivaut à `MODES=emporter,livraison` |
 | `DELAI_LIVRAISON_MIN` | `40` | heure de livraison annoncée |
 
 - Si le client demande une heure (« pour 20 h 30 »), elle est reprise si la cuisine peut tenir ;
@@ -152,7 +198,7 @@ Calcul : Toto Burger 8,00 € (`Menu POC!D20`) + Canettes 1,50 € (`Menu POC!D5
   régler à la livraison. » Le numéro de l'appelant est aussi sur le ticket (téléphone).
 - Le client peut corriger son nom ou son adresse pendant la phrase de fin : rien ne part,
   l'assistante redit la phrase corrigée.
-- Pas encore géré : frais et zone de livraison, horaires d'ouverture.
+- Pas encore géré : frais et zone de livraison.
 - Une base `commandes.db` existante est complétée automatiquement (aucun ticket perdu).
 
 `RECAP_FINAL=0` dans `.env` raccourcit la phrase de fin à « Parfait ! Ça fera 9 euros 50 à

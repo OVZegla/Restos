@@ -7,18 +7,20 @@ const $ = (id) => document.getElementById(id);
 const euros = (c) => (c < 0 ? "-" : "") + Math.floor(Math.abs(c) / 100) + "," + String(Math.abs(c) % 100).padStart(2, "0") + " €";
 
 let pc = null, dc = null, flux = null, audioEl = null, appelId = null, sondage = null, analyse = null;
-let etatGeneral = null;
+let etatGeneral = null, moi = null;
+const estAdmin = () => !!(moi && moi.role === "admin");
+const json = (corps) => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corps) });
 let dernierDc = 0, dernierEtat = null, carteArticles = [], verifLignes = [], verifResultat = null;
 
 const STATUTS = {
   repos: ["●", "Prêt à prendre un appel"],
   connexion: ["◌", "Connexion…"],
-  ecoute: ["🎙️", "Appel en cours"],
-  client_parle: ["🗣️", "Le client parle"],
-  reflexion: ["…", "L'assistante réfléchit"],
-  assistante_parle: ["🔊", "L'assistante parle"],
-  termine: ["■", "Appel terminé"],
-  erreur: ["⚠️", "Erreur — voir ci-dessous"],
+  ecoute: ["", "Appel en cours"],
+  client_parle: ["", "Le client parle"],
+  reflexion: ["", "L'assistante réfléchit"],
+  assistante_parle: ["", "L'assistante parle"],
+  termine: ["", "Appel terminé"],
+  erreur: ["", "Erreur"],
 };
 
 function statut(cle, texte) {
@@ -51,6 +53,7 @@ async function api(chemin, options = {}) {
   const t = await r.text();
   let j = null;
   try { j = JSON.parse(t); } catch (_) { j = { ok: false, erreur: t }; }
+  if (r.status === 401 && j.connexion) { location.href = "/connexion"; return new Promise(() => { }); }
   if (!r.ok && j.ok === undefined) j.ok = false;
   return j;
 }
@@ -68,36 +71,49 @@ function remplirVoix(e) {
 async function chargerEtat() {
   const e = await api("/api/etat");
   etatGeneral = e;
+  afficherCompte(e.utilisateur);
   remplirVoix(e);
   const c = e.carte || {};
   const b = $("carte-bandeau");
-  if (!c.ok && c.erreur && !c.type) {
+  const sv = e.service || {};
+  afficherFermeture(sv);
+  const ruptures = c.nb_ruptures ? ` · ${c.nb_ruptures} en rupture` : "";
+  if (!estAdmin() && c.type) {
+    b.className = "puces";
+    b.replaceChildren(...[el("span", { class: "puce" }, `${c.nb_articles} articles en vente`),
+      c.nb_ruptures ? el("span", { class: "puce alerte" }, `${c.nb_ruptures} en rupture`) : null,
+      ...(sv.puces || []).map((p) => el("span", { class: "puce" }, p)),
+      c.erreur ? el("span", { class: "puce erreur" }, "Carte : " + c.erreur) : null].filter(Boolean));
+  } else if (!c.ok && c.erreur && !c.type) {
     b.className = "bandeau erreur"; b.textContent = "Carte indisponible : " + c.erreur;
   } else if (c.fictive) {
     b.className = "bandeau fictive";
-    b.textContent = `Carte fictive — ${c.restaurant} — ${c.nb_articles} articles (aucun classeur Excel trouvé)`;
+    b.textContent = `Carte fictive · ${c.restaurant} · ${c.nb_articles} articles (aucun classeur Excel trouvé)`;
   } else {
     b.className = c.erreur ? "bandeau erreur" : "bandeau";
-    b.textContent = `Carte active : ${c.fichier} — feuille « ${c.feuille} » — ${c.nb_articles} articles importés` +
-      (c.nb_a_verifier ? `, ${c.nb_a_verifier} à vérifier` : "") + (c.modifie_le ? ` — modifié le ${c.modifie_le.replace("T", " à ")}` : "") +
-      (c.erreur ? " — ERREUR : " + c.erreur : "");
+    b.textContent = (c.type === "maison" ? `Carte modifiée sur la page · ${c.nb_articles} articles en vente${ruptures}` :
+      `Carte active : ${c.fichier} · feuille « ${c.feuille} » · ${c.nb_articles} articles importés${ruptures}`) +
+      (c.nb_a_verifier ? `, ${c.nb_a_verifier} à vérifier` : "") + (c.modifie_le ? ` · modifié le ${c.modifie_le.replace("T", " à ")}` : "") +
+      (c.erreur ? " · Erreur : " + c.erreur : "");
   }
-  if (c.restaurant) { $("titre").textContent = c.restaurant; document.title = "Symp's — " + c.restaurant; }
+  if (c.restaurant) { $("titre").textContent = c.restaurant; document.title = c.restaurant + " · Symp's"; }
   const cfg = $("config");
+  if (!estAdmin()) { cfg.replaceChildren(); return e; }
   cfg.replaceChildren(
-    el("li", {}, "Clé OpenAI : ", e.cle_configuree ? "configurée (jamais affichée)" : "ABSENTE — ajoutez OPENAI_API_KEY dans .env puis redémarrez"),
-    el("li", {}, `Modèle : ${e.modele} — voix ${e.voix} — transcription ${e.transcription}`),
+    el("li", {}, "Clé OpenAI : ", e.cle_configuree ? "configurée (jamais affichée)" : "absente. Ajoutez OPENAI_API_KEY dans .env puis redémarrez."),
+    el("li", {}, `Modèle ${e.modele} · voix ${e.voix} · transcription ${e.transcription}`),
     el("li", {}, "Téléphone : ", e.telephone.webhook ? "webhook SIP actif" : "non configuré (micro local uniquement)",
-      e.telephone.transfert ? " — transfert vers l'équipe configuré" : ""),
-    el("li", {}, `Appels en cours : ${e.appels_actifs}/${e.max_appels} — durée max ${e.duree_max_s} s`),
-    e.service ? el("li", {}, "Service : " + e.service.resume + " (réglable dans .env)") : null,
+      e.telephone.transfert ? ", transfert vers l'équipe configuré" : ""),
+    el("li", {}, `Appels en cours : ${e.appels_actifs}/${e.max_appels} · durée max ${e.duree_max_s} s`),
+    el("li", {}, "Service : " + (e.service ? e.service.resume : "—")),
   );
   if (!e.cle_configuree) $("btn-micro").title = "Clé OpenAI absente";
   return e;
 }
 
 async function chargerCarte() {
-  const r = await api("/api/carte");
+  const [r, rg] = await Promise.all([api("/api/carte"), api("/api/reglages")]);
+  if (rg.ok) reglagesCourants = rg.reglages;
   carteArticles = r.ok ? r.articles : [];
   const sel = $("v-article");
   sel.replaceChildren(el("option", { value: "" }, "— article —"));
@@ -119,17 +135,25 @@ function afficherCarte() {
   const div = $("carte-liste");
   const rub = new Map();
   for (const a of carteArticles) {
-    if (!a.disponible) continue;
     if (!rub.has(a.categorie)) rub.set(a.categorie, []);
     rub.get(a.categorie).push(a);
   }
-  if (!rub.size) { div.textContent = "Aucun article vendable."; return; }
+  if (!rub.size) { div.textContent = "Aucun article. « + Ajouter un article » pour commencer."; return; }
+  const rupturesPage = new Set(reglagesCourants ? reglagesCourants.ruptures : []);
   div.replaceChildren(...[...rub].map(([cat, arts]) => el("div", { class: "rubrique" }, el("h3", {}, cat),
     ...arts.map((a) => {
       const prix = a.variantes.map((v) => (a.variantes.length > 1 && v.libelle ? v.libelle + " " : "") + euros(v.prix)).join(" · ");
       const det = [...a.options.map((o) => `${o.libelle} +${euros(o.prix)}`), ...a.choix.filter((c) => c.id !== "sauce").map((c) => c.valeurs.join(", "))];
-      return el("div", { class: "article", title: a.id }, el("span", { class: "nom" }, a.nom, det.length ? el("span", { class: "detail" }, det.join(" · ")) : null),
-        el("span", { class: "points" }), el("span", { class: "prix" }, prix));
+      const coche = el("input", { type: "checkbox", class: "bascule", role: "switch", "aria-label": "En vente : " + a.nom, title: "En vente" });
+      coche.checked = !!a.disponible;
+      // Indisponible dans l'Excel (colonne statut) : se corrige dans le classeur, pas ici.
+      if (!a.disponible && !rupturesPage.has(a.id)) { coche.disabled = true; coche.title = "Marqué indisponible dans le classeur"; }
+      coche.addEventListener("change", () => basculerDispo(a, coche));
+      return el("div", { class: "article" + (a.disponible ? "" : " rupture"), title: a.id },
+        coche,
+        el("span", { class: "nom" }, a.nom, det.length ? el("span", { class: "detail" }, det.join(" · ")) : null),
+        el("span", { class: "points" }), el("span", { class: "prix" }, prix),
+        el("button", { class: "discret modifier", onclick: () => ouvrirArticle(a.id) }, "Modifier"));
     }))));
 }
 
@@ -286,7 +310,7 @@ async function suivre() {
     raccrocher(true);
   } else if (e.statut === "termine" && pc) {
     raccrocher(true);
-    statut("termine", e.ticket ? `Appel terminé — ticket n°${e.ticket.numero} enregistré.` : "Appel terminé sans commande confirmée (aucun ticket).");
+    statut("termine", e.ticket ? `Appel terminé, ticket n°${e.ticket.numero} enregistré.` : "Appel terminé sans commande confirmée (aucun ticket).");
   }
 }
 
@@ -346,6 +370,8 @@ function ouvrirOnglet(nom) {
   for (const p of document.querySelectorAll(".panneau")) p.hidden = p.id !== "onglet-" + nom;
   if (nom === "tickets") chargerTickets();
   if (nom === "bord") chargerBord();
+  if (nom === "reglages") chargerReglages();
+  if (nom === "carte") chargerCarteMaison();
   history.replaceState(null, "", nom === "appels" ? location.pathname : "#" + nom);
 }
 
@@ -356,7 +382,7 @@ function afficherAppel(e) {
   $("panier-total").textContent = e.panier.total_texte;
   const te = $("ticket-etat");
   te.className = "ticket-etat" + (e.ticket ? " envoye" : "");
-  te.textContent = e.ticket ? `Envoyé en cuisine — n°${e.ticket.numero}` :
+  te.textContent = e.ticket ? `Envoyé en cuisine · n°${e.ticket.numero}` :
     e.recap && !e.recap.complet ? "À confirmer" :
     ["abandonne", "termine"].includes(e.etat) ? "Non envoyé (appel terminé)" :
     e.panier.lignes.length ? "En cours" : "En attente de la commande";
@@ -369,6 +395,7 @@ function afficherAppel(e) {
   j.replaceChildren();
   for (const x of e.journal) ajouterJournal(x);
   j.scrollTop = j.scrollHeight;
+  if (e.cout_usd == null) { $("appel-infos").textContent = ""; } else {
   const lat = e.latence_mediane_ms != null ? `${e.latence_mediane_ms} ms (médiane sur ${e.latences_ms.length})` : "—";
   $("appel-infos").textContent = `Durée ${Math.round(e.duree_s)} s / ${e.duree_max_s} s — coût IA estimé ${e.cout_usd.toFixed(4)} $ — ` +
     `délai fin de parole → début de réponse : ${lat}` + (e.recap ? ` — récapitulatif ${e.recap.complet ? "entendu en entier" : e.recap.interrompu ? "interrompu" : "en cours"}` : "") +
@@ -377,6 +404,7 @@ function afficherAppel(e) {
       ["voix de l'assistante", e.cout_detail.voix_assistante], ["voix du client", e.cout_detail.voix_client_nouvelle],
       ["voix relue (cache)", e.cout_detail.voix_relue_en_cache], ["consignes et texte", e.cout_detail.consignes_et_texte],
       ["transcription", e.cout_detail.transcription]].map(([n, v]) => `${n} ${v.toFixed(4)} $`).join(" · ") : "");
+  }
   // Indicateur : canal de données WebRTC en priorité, sinon état vu par le serveur.
   if (pc && Date.now() - dernierDc > 1500 && STATUTS[e.statut] && !["termine", "erreur"].includes(e.statut)
       && !$("statut").className.includes(e.statut)) statut(e.statut);
@@ -408,7 +436,7 @@ async function raccrocher(deja) {
     if (e && e.ok !== false) { dernierEtat = e; afficherAppel(e); }
   }
   if (!$("statut").className.includes("erreur")) {
-    statut("termine", dernierEtat && dernierEtat.ticket ? `Appel terminé — ticket n°${dernierEtat.ticket.numero}.` : "Appel terminé sans commande confirmée : aucun ticket.");
+    statut("termine", dernierEtat && dernierEtat.ticket ? `Appel terminé, ticket n°${dernierEtat.ticket.numero}.` : "Appel terminé sans commande confirmée : aucun ticket.");
   }
   chargerTickets();
 }
@@ -471,7 +499,8 @@ function lignesClient(t) {
   const out = [];
   if (t.nom) out.push(el("div", {}, "Au nom de ", el("b", {}, t.nom)));
   const livraison = t.mode === "livraison";
-  if (livraison || t.heure_prevue) out.push(el("div", {}, el("span", { class: "badge" + (livraison ? " livraison" : "") }, livraison ? "Livraison" : "À emporter"),
+  const libelle = livraison ? "Livraison" : t.mode === "sur_place" ? "Sur place" : "À emporter";
+  if (t.mode || t.heure_prevue) out.push(el("div", {}, el("span", { class: "badge" + (livraison ? " livraison" : t.mode === "sur_place" ? " sur-place" : "") }, libelle),
     t.heure_prevue ? ` ${livraison ? "vers" : "pour"} ${t.heure_prevue.replace(":", " h ")}` : ""));
   if (livraison && t.adresse) out.push(el("div", {}, t.adresse));
   return out;
@@ -485,9 +514,9 @@ async function chargerTickets() {
   nb.textContent = r.tickets ? r.tickets.length : "";
   if (!r.tickets || !r.tickets.length) { div.textContent = "Aucun ticket aujourd'hui."; return; }
   div.replaceChildren(...r.tickets.slice(0, 24).map((t) => el("div", { class: "ticket" },
-    el("strong", {}, `n°${t.numero} — ${euros(t.total)}`),
-    el("div", { class: "meta" }, `${t.cree_le.slice(11, 16)} — ${t.canal === "telephone" ? "téléphone" + (t.client ? " " + t.client : "") : "test micro"} — ${t.statut}`),
-    ...(t.nom || t.mode === "livraison" || t.heure_prevue ? [el("div", { class: "client" }, ...lignesClient(t))] : []),
+    el("strong", {}, `n°${t.numero} · ${euros(t.total)}`),
+    el("div", { class: "meta" }, `${t.cree_le.slice(11, 16)} · ${t.canal === "telephone" ? "Téléphone" + (t.client ? " " + t.client : "") : "Test micro"} · ${t.statut}`),
+    ...(t.nom || t.mode || t.heure_prevue ? [el("div", { class: "client" }, ...lignesClient(t))] : []),
     el("div", { class: "lignes" }, ...t.lignes.map((l) => el("div", {}, `${l.quantite} × ${l.designation}`))))));
 }
 
@@ -513,14 +542,14 @@ async function chargerBord() {
   const st = await api("/api/statistiques?jours=" + bordJours);
   if (st.ok === false) return;
   const taux = st.taux_commande == null ? "—" : Math.round(st.taux_commande * 100) + " %";
-  $("bord-kpis").replaceChildren(
-    tuile("Appels", st.appels, `${st.canaux.telephone} au téléphone, ${st.canaux.navigateur} en test micro` + (st.en_cours ? ` — ${st.en_cours} en cours` : "")),
-    tuile("Commandes", st.commandes, `${taux} des appels terminés` + (st.modes.livraison ? ` — ${st.modes.livraison} en livraison` : "")),
+  $("bord-kpis").replaceChildren(...[
+    tuile("Appels", st.appels, `${st.canaux.telephone} au téléphone, ${st.canaux.navigateur} en test micro` + (st.en_cours ? ` · ${st.en_cours} en cours` : "")),
+    tuile("Commandes", st.commandes, `${taux} des appels terminés` + (st.modes.livraison ? ` · ${st.modes.livraison} en livraison` : "")),
     tuile("Chiffre d'affaires", euros(st.chiffre_affaires), st.panier_moyen != null ? `panier moyen ${euros(st.panier_moyen)}` : "aucune commande"),
-    tuile("Coût IA", fmtUsd(st.cout_total_usd), st.cout_par_commande_usd != null ? `${fmtUsd(st.cout_par_commande_usd, 3)} par commande` : `${fmtUsd(st.cout_par_appel_usd, 3)} par appel`),
+    st.cout_total_usd === undefined ? null : tuile("Coût IA", fmtUsd(st.cout_total_usd), st.cout_par_commande_usd != null ? `${fmtUsd(st.cout_par_commande_usd, 3)} par commande` : `${fmtUsd(st.cout_par_appel_usd, 3)} par appel`),
     tuile("Durée moyenne", fmtDuree(st.duree_moyenne_s), st.duree_moyenne_commande_s != null ? `${fmtDuree(st.duree_moyenne_commande_s)} pour une commande` : ""),
-    tuile("Temps de réponse", st.latence_mediane_ms != null ? `${(st.latence_mediane_ms / 1000).toFixed(1).replace(".", ",")} s` : "—", "médiane, fin de parole → réponse"),
-  );
+    st.latence_mediane_ms === undefined ? null : tuile("Temps de réponse", st.latence_mediane_ms != null ? `${(st.latence_mediane_ms / 1000).toFixed(1).replace(".", ",")} s` : "—", "médiane, fin de parole → réponse"),
+  ].filter(Boolean));
   // Appels par heure : plage des heures actives (au moins 11 h – 22 h).
   const actives = st.heures.filter((h) => h.appels).map((h) => h.heure);
   const de = Math.min(11, ...actives), a = Math.max(22, ...actives);
@@ -542,15 +571,15 @@ async function chargerBord() {
   barres($("bord-etapes"), st.etapes.map((e) => ({ libelle: e.libelle, valeur: e.nombre })),
     (x) => `${x.valeur} (${Math.round(100 * x.valeur / Math.max(termines, 1))} %)`, "Aucun appel terminé sur la période.");
   barres($("bord-articles"), st.articles.map((x) => ({ libelle: x.nom, valeur: x.quantite, ventes: x.ventes })),
-    (x) => `${x.valeur} — ${euros(x.ventes)}`, "Aucun article vendu sur la période.");
+    (x) => `${x.valeur} · ${euros(x.ventes)}`, "Aucun article vendu sur la période.");
   const tb = $("bord-derniers").querySelector("tbody");
   tb.replaceChildren(...(st.derniers.length ? st.derniers.map((d) => el("tr", {},
     el("td", {}, (bordJours > 1 ? d.debut.slice(8, 10) + "/" + d.debut.slice(5, 7) + " " : "") + d.debut.slice(11, 16)),
     el("td", {}, d.canal === "telephone" ? "Téléphone" : "Test micro"),
     el("td", {}, fmtDuree(d.duree_s)),
     el("td", {}, d.etape_libelle),
-    el("td", {}, d.ticket ? `n°${d.ticket} — ${euros(d.total)}` + (d.nom ? ` — ${d.nom}` : "") : "—"),
-    el("td", {}, d.cout_usd != null ? d.cout_usd.toFixed(3).replace(".", ",") + " $" : "—"))) :
+    el("td", {}, d.ticket ? `n°${d.ticket} · ${euros(d.total)}` + (d.nom ? ` · ${d.nom}` : "") : "—"),
+    estAdmin() ? el("td", {}, d.cout_usd != null ? d.cout_usd.toFixed(3).replace(".", ",") + " $" : "—") : null)) :
     [el("tr", {}, el("td", { colspan: "6", class: "vide" }, "Aucun appel sur la période."))]));
 }
 
@@ -560,6 +589,330 @@ for (const b of document.querySelectorAll(".periode")) b.addEventListener("click
   chargerBord();
 });
 setInterval(() => { if (!$("onglet-bord").hidden) chargerBord(); }, 10000);
+
+// ---------------------------------------------------------------- ouverture
+function pastilleOuverture(sv) {
+  if (sv.ouvert !== false) return el("span", { class: "pastille-etat ouvert" }, "Ouvert");
+  return el("span", { class: "pastille-etat ferme" }, sv.pause ? "Commandes en pause" :
+    sv.reouverture ? "Fermé · réouverture " + sv.reouverture : "Fermé");
+}
+function afficherFermeture(sv) {
+  const f = $("bandeau-ferme");
+  f.hidden = sv.ouvert !== false;
+  if (f.hidden) return;
+  f.replaceChildren(...[pastilleOuverture(sv),
+    el("span", { class: "phrase" }, "Au téléphone : « " + sv.message_fermeture + " »"),
+    sv.pause ? el("button", { class: "bouton petit", onclick: async () => {
+      await api("/api/reglages", json({ commandes_actives: true }));
+      chargerEtat(); if (!$("onglet-reglages").hidden) chargerReglages();
+    } }, "Reprendre les commandes") : null].filter(Boolean));
+}
+
+// ---------------------------------------------------------------- dialogue de confirmation
+function confirmer(titre, texte, bouton = "Confirmer", danger = false, seul = false) {
+  const d = $("dlg-confirmer");
+  $("conf-titre").textContent = titre;
+  $("conf-texte").textContent = texte;
+  $("conf-ok").textContent = bouton;
+  $("conf-ok").className = "bouton " + (danger ? "rouge" : "bleu");
+  $("conf-annuler").hidden = seul;
+  d.returnValue = "";
+  d.showModal();
+  return new Promise((ok) => d.addEventListener("close", () => ok(d.returnValue === "ok"), { once: true }));
+}
+
+// ---------------------------------------------------------------- compte, rôle, mode admin
+function afficherCompte(u) {
+  if (!u) return;
+  const avant = moi && moi.role;
+  moi = u;
+  document.body.classList.toggle("admin", estAdmin());
+  const nom = $("compte-nom");
+  nom.title = u.nom_affiche || "";
+  nom.replaceChildren(u.identifiant, ...(u.mode_admin ? [" ", el("span", { class: "badge-admin", title: "Vue administrateur sur cette session" }, "ADMIN")] : []));
+  const demo = (u.role_compte || u.role) === "restaurateur";
+  $("btn-mode-admin").hidden = !demo;
+  $("btn-mode-admin").textContent = u.mode_admin ? "Quitter le mode admin" : "Mode admin";
+  if (avant && avant !== u.role) location.reload();
+}
+
+$("btn-mode-admin").addEventListener("click", async () => {
+  if (moi && moi.mode_admin) {
+    await api("/api/mode-admin/quitter", { method: "POST" });
+    location.reload();
+    return;
+  }
+  $("admin-mdp").value = ""; $("admin-erreur").textContent = "";
+  $("dlg-admin").showModal();
+  $("admin-mdp").focus();
+});
+$("admin-annuler").addEventListener("click", () => $("dlg-admin").close());
+$("form-admin").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const r = await api("/api/mode-admin", json({ mot_de_passe: $("admin-mdp").value }));
+  $("admin-mdp").value = "";
+  if (!r.ok) { $("admin-erreur").textContent = r.erreur || "Refusé."; return; }
+  $("dlg-admin").close();
+  location.reload();
+});
+$("btn-deconnexion").addEventListener("click", async () => {
+  await api("/api/deconnexion", { method: "POST" });
+  location.href = "/connexion";
+});
+
+// Petite fenêtre « nouveau mot de passe » (comptes) : le mot de passe ne s'affiche jamais en clair.
+let mdpPour = null;
+function demanderMdp(titre, action) {
+  mdpPour = action;
+  $("mdp-titre").textContent = titre;
+  $("mdp-nouveau").value = ""; $("mdp-erreur").textContent = "";
+  $("dlg-mdp").showModal();
+  $("mdp-nouveau").focus();
+}
+$("mdp-annuler").addEventListener("click", () => $("dlg-mdp").close());
+$("form-mdp").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const r = await mdpPour($("mdp-nouveau").value);
+  $("mdp-nouveau").value = "";
+  if (!r.ok) { $("mdp-erreur").textContent = r.erreur || "Refusé."; return; }
+  $("dlg-mdp").close();
+});
+
+// ---------------------------------------------------------------- carte modifiable et ruptures
+let reglagesCourants = null, brouillon = null, sourceCarte = "excel", articleEdite = null;
+
+async function chargerCarteMaison() {
+  const r = await api("/api/carte-maison");
+  if (!r.ok) return;
+  brouillon = r.carte || { articles: [], sauces: [] };
+  sourceCarte = r.source;
+  $("carte-source").textContent = sourceCarte === "maison"
+    ? "Source : carte modifiée sur la page (le classeur Excel n'est plus lu)."
+    : "Source : classeur Excel. La première modification en fait une copie modifiable ici.";
+  $("sauces").value = (brouillon.sauces || []).join(", ");
+  $("btn-revenir-excel").hidden = sourceCarte !== "maison";
+}
+
+async function basculerDispo(a, coche) {
+  coche.disabled = true;
+  const r = await api("/api/ruptures", json({ article_id: a.id, disponible: coche.checked }));
+  if (!r.ok) { coche.checked = !coche.checked; await confirmer("Impossible", r.erreur || "Réessayez.", "OK", false, true); }
+  await chargerCarte(); chargerEtat();
+}
+
+const prixTexte = (c) => c == null ? "" : (c / 100).toFixed(2).replace(".", ",");
+function lirePrix(txt) {
+  const v = String(txt || "").replace("€", "").replace(/\s/g, "").replace(",", ".");
+  if (!/^\d+(\.\d{1,2})?$/.test(v)) return null;
+  const c = Math.round(parseFloat(v) * 100);
+  return c > 0 ? c : null;  // jamais de prix nul par défaut
+}
+function ligneForm(parent, libelle, prix, placeholder) {
+  const l = el("div", { class: "ligne" },
+    el("input", { class: "f-lib", maxlength: "40", placeholder }),
+    el("input", { class: "f-prix", inputmode: "decimal", placeholder: "prix €" }),
+    el("button", { type: "button", title: "Retirer", onclick: () => l.remove() }, "✕"));
+  l.querySelector(".f-lib").value = libelle || "";
+  l.querySelector(".f-prix").value = prixTexte(prix);
+  parent.append(l);
+}
+
+function ouvrirArticle(id) {
+  if (!brouillon) { chargerCarteMaison().then(() => ouvrirArticle(id)); return; }
+  const a = id ? brouillon.articles.find((x) => x.id === id) : null;
+  if (id && !a) { confirmer("Article introuvable", "La carte a changé entre-temps. Rechargez la page.", "OK", false, true); return; }
+  articleEdite = id || null;
+  $("dlg-titre").textContent = a ? "Modifier « " + a.nom + " »" : "Nouvel article";
+  $("liste-rubriques").replaceChildren(...[...new Set(brouillon.articles.map((x) => x.categorie))].map((c) => el("option", { value: c })));
+  $("f-categorie").value = a ? a.categorie : "";
+  $("f-nom").value = a ? a.nom : "";
+  $("f-variantes").replaceChildren();
+  for (const v of (a ? a.variantes : [{ libelle: "", prix: null }])) ligneForm($("f-variantes"), v.libelle, v.prix, "ex. seul, en menu, grande");
+  $("f-options").replaceChildren();
+  for (const o of (a ? a.options : [])) ligneForm($("f-options"), o.libelle, o.prix, "ex. en américain, supplément fromage");
+  $("f-sauce").checked = !!(a && a.sauce);
+  const ch = a && a.choix && a.choix[0];
+  $("f-choix-nom").value = ch ? ch.libelle : "";
+  $("f-choix-valeurs").value = ch ? ch.valeurs.join(", ") : "";
+  $("f-inclus").value = a ? (a.inclus || []).join(", ") : "";
+  $("f-remarque").value = a ? a.remarque || "" : "";
+  $("f-erreur").textContent = "";
+  $("f-supprimer").hidden = !a;
+  $("dlg-article").showModal();
+  (a ? $("f-nom") : $("f-categorie")).focus();
+}
+
+function lireLignes(div, quoi) {
+  const out = [];
+  for (const l of div.querySelectorAll(".ligne")) {
+    const lib = l.querySelector(".f-lib").value.trim(), brut = l.querySelector(".f-prix").value.trim();
+    if (!lib && !brut) continue;
+    const prix = lirePrix(brut);
+    if (prix == null) throw new Error(`${quoi}${lib ? " « " + lib + " »" : ""} : prix manquant ou illisible (ex. 7,50). Un prix ne peut pas être nul.`);
+    out.push({ libelle: lib, prix });
+  }
+  return out;
+}
+
+async function envoyerCarte(carte) {
+  const r = await api("/api/carte-maison", json({ carte }));
+  if (r.ok) { brouillon = r.carte; await chargerCarteMaison(); await chargerCarte(); chargerEtat(); }
+  return r;
+}
+
+$("btn-ajouter-article").addEventListener("click", () => ouvrirArticle(null));
+$("f-plus-variante").addEventListener("click", () => ligneForm($("f-variantes"), "", null, "ex. seul, en menu, grande"));
+$("f-plus-option").addEventListener("click", () => ligneForm($("f-options"), "", null, "ex. en américain"));
+$("f-annuler").addEventListener("click", () => $("dlg-article").close());
+$("form-article").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  $("f-erreur").textContent = "";
+  let art;
+  try {
+    const variantes = lireLignes($("f-variantes"), "Taille");
+    if (!variantes.length) throw new Error("Indiquez au moins un prix.");
+    const ancien = articleEdite ? brouillon.articles.find((x) => x.id === articleEdite) : null;
+    const valeurs = $("f-choix-valeurs").value.split(",").map((x) => x.trim()).filter(Boolean);
+    const choix = [];
+    if ($("f-choix-nom").value.trim() || valeurs.length) choix.push({ libelle: $("f-choix-nom").value.trim(), valeurs });
+    art = {
+      ...(ancien || {}), id: ancien ? ancien.id : undefined,
+      categorie: $("f-categorie").value.trim(), nom: $("f-nom").value.trim(),
+      variantes, options: lireLignes($("f-options"), "Supplément"),
+      choix: [...choix, ...(ancien ? (ancien.choix || []).slice(1) : [])],
+      sauce: $("f-sauce").checked,
+      inclus: $("f-inclus").value.split(",").map((x) => x.trim()).filter(Boolean),
+      remarque: $("f-remarque").value.trim(),
+      disponible: ancien ? ancien.disponible : true,
+    };
+  } catch (e) { $("f-erreur").textContent = e.message; return; }
+  const articles = articleEdite ? brouillon.articles.map((x) => x.id === articleEdite ? art : x) : [...brouillon.articles, art];
+  $("f-enregistrer").disabled = true;
+  const r = await envoyerCarte({ ...brouillon, articles });
+  $("f-enregistrer").disabled = false;
+  if (!r.ok) { $("f-erreur").textContent = r.erreur || "Enregistrement impossible."; return; }
+  $("dlg-article").close();
+});
+$("f-supprimer").addEventListener("click", async () => {
+  const a = brouillon.articles.find((x) => x.id === articleEdite);
+  if (!a || !(await confirmer("Supprimer l'article ?", `« ${a.nom} » sera retiré de la carte. L'assistante ne le proposera plus.`, "Supprimer", true))) return;
+  const r = await envoyerCarte({ ...brouillon, articles: brouillon.articles.filter((x) => x.id !== articleEdite) });
+  if (!r.ok) { $("f-erreur").textContent = r.erreur || "Suppression impossible."; return; }
+  $("dlg-article").close();
+});
+$("btn-sauces").addEventListener("click", async () => {
+  if (!brouillon) await chargerCarteMaison();
+  const sauces = $("sauces").value.split(",").map((x) => x.trim()).filter(Boolean);
+  const r = await envoyerCarte({ ...brouillon, sauces });
+  $("sauces-msg").textContent = r.ok ? "Enregistré." : r.erreur || "Impossible.";
+});
+$("btn-revenir-excel").addEventListener("click", async () => {
+  if (!(await confirmer("Revenir à la carte Excel ?", "La carte modifiée ici est conservée : elle redevient active dès la prochaine modification.", "Revenir à l'Excel"))) return;
+  const r = await api("/api/reglages", json({ source_carte: "excel" }));
+  $("diag").textContent = r.ok ? "Carte Excel réactivée." : r.erreur;
+  await chargerCarteMaison(); await chargerCarte(); chargerEtat();
+});
+
+// ---------------------------------------------------------------- réglages
+const JOURS = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"];
+const MODES = ["sur_place", "emporter", "livraison"];
+
+function heureLue(t) {
+  const m = /^(\d{1,2})(?:[:hH](\d{2})?)?$/.exec(t.trim());
+  if (!m || +m[1] > 23 || (m[2] && +m[2] > 59)) return null;
+  return m[1].padStart(2, "0") + ":" + (m[2] || "00");
+}
+function lirePlages(jour, txt) {
+  const plages = [];
+  for (const morceau of txt.split(/[,;]/).map((x) => x.trim()).filter(Boolean)) {
+    const [d, f, ...reste] = morceau.split(/\s*[-–à]\s*/);
+    const hd = d && heureLue(d), hf = f && heureLue(f);
+    if (reste.length || !hd || !hf) throw new Error(`${jour} : « ${morceau} » illisible. Écrivez par ex. 11:30-14:00.`);
+    plages.push([hd, hf]);
+  }
+  return plages;
+}
+
+async function chargerReglages() {
+  const r = await api("/api/reglages");
+  if (!r.ok) return;
+  const g = reglagesCourants = r.reglages;
+  $("r-nom").value = g.nom_restaurant || "";
+  $("r-nom").placeholder = (etatGeneral && etatGeneral.carte && etatGeneral.carte.restaurant) || "ex. Chez Toto";
+  $("r-actives").checked = g.commandes_actives;
+  $("r-horaires").replaceChildren(...JOURS.flatMap((j) => {
+    const i = el("input", { id: "h-" + j, placeholder: "fermé", "aria-label": "Horaires du " + j });
+    i.value = (g.horaires[j] || []).map((p) => p.join("-")).join(", ");
+    return [el("span", {}, j), i];
+  }));
+  for (const m of MODES) $("r-mode-" + m).checked = g.modes.includes(m);
+  $("r-nom-client").checked = g.demander_nom;
+  $("r-delai").value = g.delai_retrait_min;
+  $("r-delai-livraison").value = g.delai_livraison_min;
+  $("r-conservation").value = g.conservation_jours;
+  $("reglages-msg").replaceChildren(pastilleOuverture(g));
+  if (estAdmin()) chargerComptes();
+}
+
+$("btn-reglages").addEventListener("click", async () => {
+  const msg = $("reglages-msg");
+  let maj;
+  try {
+    const horaires = {};
+    for (const j of JOURS) { const p = lirePlages(j, $("h-" + j).value); if (p.length) horaires[j] = p; }
+    const entier = (id, nom) => { const v = parseInt($(id).value, 10); if (isNaN(v)) throw new Error(nom + " : nombre attendu."); return v; };
+    maj = {
+      nom_restaurant: $("r-nom").value.trim(), commandes_actives: $("r-actives").checked, horaires,
+      modes: MODES.filter((m) => $("r-mode-" + m).checked), demander_nom: $("r-nom-client").checked,
+      delai_retrait_min: entier("r-delai", "Délai"), delai_livraison_min: entier("r-delai-livraison", "Délai de livraison"),
+      conservation_jours: entier("r-conservation", "Conservation"),
+    };
+  } catch (e) { msg.textContent = e.message; msg.className = "petit erreur-texte"; return; }
+  const r = await api("/api/reglages", json(maj));
+  msg.className = "petit" + (r.ok ? "" : " erreur-texte");
+  if (!r.ok) { msg.textContent = r.erreur; return; }
+  await chargerReglages();
+  msg.prepend(el("span", { class: "enregistre" }, "Enregistré"));
+  chargerEtat(); chargerCarte();
+});
+
+$("btn-purger").addEventListener("click", async () => {
+  const r = await api("/api/purger", { method: "POST" });
+  $("purge-msg").textContent = r.ok ? `${r.tickets_anonymises} ticket(s) anonymisé(s).` : r.erreur;
+});
+
+$("btn-mdp").addEventListener("click", async () => {
+  const r = await api("/api/moi/mot-de-passe", json({ actuel: $("m-actuel").value, nouveau: $("m-nouveau").value }));
+  $("m-actuel").value = $("m-nouveau").value = "";
+  if (!r.ok) { $("mdp-msg").textContent = r.erreur; return; }
+  $("mdp-msg").textContent = "Mot de passe changé. Reconnectez-vous.";
+  setTimeout(() => { location.href = "/connexion"; }, 1500);
+});
+
+// ---------------------------------------------------------------- comptes (admin)
+const ROLES = { admin: "Admin", restaurateur: "Restaurateur" };
+async function chargerComptes() {
+  const r = await api("/api/comptes");
+  if (!r.ok) return;
+  $("comptes").querySelector("tbody").replaceChildren(...r.comptes.map((c) => el("tr", {},
+    el("td", {}, c.identifiant), el("td", {}, c.nom_affiche), el("td", {}, ROLES[c.role] || c.role),
+    el("td", { class: "actions-ligne" },
+      el("button", { class: "discret", onclick: () => demanderMdp("Mot de passe de " + c.identifiant,
+        (mdp) => api(`/api/comptes/${c.id}/mot-de-passe`, json({ mot_de_passe: mdp }))) }, "Mot de passe"),
+      c.id === moi.id ? null : el("button", { class: "discret danger", onclick: async () => {
+        if (!(await confirmer("Supprimer le compte ?", `« ${c.identifiant} » ne pourra plus se connecter.`, "Supprimer", true))) return;
+        const x = await api("/api/comptes/" + c.id, { method: "DELETE" });
+        $("compte-msg").textContent = x.ok ? "Compte supprimé." : x.erreur;
+        chargerComptes();
+      } }, "Supprimer")))));
+}
+$("btn-compte").addEventListener("click", async () => {
+  const r = await api("/api/comptes", json({ identifiant: $("n-identifiant").value.trim(), nom_affiche: $("n-nom").value.trim(),
+    role: $("n-role").value, mot_de_passe: $("n-mdp").value }));
+  $("n-mdp").value = "";
+  $("compte-msg").textContent = r.ok ? `Compte « ${r.compte.identifiant} » créé.` : r.erreur;
+  if (r.ok) { $("n-identifiant").value = $("n-nom").value = ""; chargerComptes(); }
+});
 
 // ---------------------------------------------------------------- branchements
 $("btn-micro").addEventListener("click", demarrer);
@@ -592,8 +945,8 @@ $("btn-recharger").addEventListener("click", async () => {
 window.addEventListener("beforeunload", () => { if (appelId && pc) navigator.sendBeacon && fetch("/api/appels/" + appelId + "/raccrocher", { method: "POST", keepalive: true }); });
 
 for (const b of document.querySelectorAll(".onglet")) b.addEventListener("click", () => ouvrirOnglet(b.dataset.onglet));
-if (["#carte", "#tickets", "#bord"].includes(location.hash)) ouvrirOnglet(location.hash.slice(1));
+if (["#carte", "#tickets", "#bord", "#reglages"].includes(location.hash)) ouvrirOnglet(location.hash.slice(1));
 requestAnimationFrame(dessinerOnde);
-chargerEtat(); chargerCarte(); chargerTickets();
+chargerEtat().then(() => { chargerCarte(); chargerTickets(); });
 setInterval(chargerTickets, 5000);
 setInterval(chargerEtat, 15000);

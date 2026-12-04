@@ -27,8 +27,10 @@ OPENAI_API_KEY=
 # DEMANDER_NOM=1
 # Délai annoncé pour le retrait, en minutes (0 = pas d'heure annoncée)
 # DELAI_RETRAIT_MIN=15
-# Proposer la livraison : « À emporter ou en livraison ? », puis l'adresse (0 = à emporter seulement)
-# LIVRAISON=0
+# Modes proposés, parmi sur_place, emporter, livraison (plusieurs : l'assistante demande lequel)
+# MODES=emporter
+# Ces valeurs sont des valeurs de départ : l'onglet « Réglages » de la page les remplace,
+# avec les horaires d'ouverture, le nom annoncé et la pause des commandes.
 # Délai annoncé pour une livraison, en minutes
 # DELAI_LIVRAISON_MIN=40
 
