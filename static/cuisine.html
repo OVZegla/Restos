@@ -7,44 +7,66 @@
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/style.css">
 <style>
-  main { max-width: none; padding: 26px 28px 40px; }
-  .horloge { margin-left: auto; font-size: .85rem; color: var(--doux); }
-  .tickets { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 26px 22px; align-items: start; }
-  .tickets > p { color: var(--doux); font-size: 1.1rem; }
-  .tk { background: #fff; position: relative; box-shadow: var(--ombre); border-radius: 12px 12px 0 0; padding: 0 0 22px; margin-bottom: 12px; display: flex; flex-direction: column; }
+  main { max-width: none; padding: 18px 28px 40px; }
+  .outils-cuisine { margin-left: auto; display: flex; align-items: center; gap: 16px; }
+  .synchro { display: inline-flex; align-items: center; gap: 7px; font-size: .85rem; color: var(--doux); white-space: nowrap; }
+  .synchro::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--vert); }
+  .synchro.perdue { color: var(--rouge); font-weight: 700; }
+  .synchro.perdue::before { background: var(--rouge); }
+  .hors-ligne { margin: 14px 28px 0; padding: 12px 16px; border-radius: 12px; background: #fde8e8; color: #8f1111; font-weight: 600; }
+  .entete { padding: 26px 28px 0; display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+  .entete h1 { margin: 0; }
+  .compteurs { font-weight: 700; color: var(--doux); }
+  details.ruptures { margin-left: auto; background: #fff; border-radius: 12px; box-shadow: var(--ombre); padding: 10px 16px; min-width: 260px; }
+  details.ruptures summary, details.termines summary { cursor: pointer; font-weight: 750; }
+  details.ruptures .liste { max-height: 50vh; overflow: auto; margin-top: 8px; columns: 2 220px; }
+  details.ruptures h4 { margin: 8px 0 2px; font-size: .78rem; text-transform: uppercase; letter-spacing: .06em; color: var(--doux); break-after: avoid; }
+  details.ruptures label { display: flex; gap: 10px; align-items: center; padding: 4px 0; font-size: .95rem; cursor: pointer; break-inside: avoid; }
+  details.ruptures label.off { color: var(--doux); text-decoration: line-through; }
+  details.termines { margin-top: 34px; }
+  details.termines summary { color: var(--doux); margin-bottom: 16px; }
+  .tickets { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 26px 22px; align-items: start; }
+  .tickets > p.vide { color: var(--doux); font-size: 1.1rem; }
+  .tk { background: #fff; position: relative; box-shadow: var(--ombre); border-radius: 12px 12px 0 0; padding: 0 0 18px; margin-bottom: 12px; display: flex; flex-direction: column; }
   .tk::after { content: ""; position: absolute; left: 0; right: 0; bottom: -12px; height: 12px;
     background: linear-gradient(-45deg, transparent 8px, #fff 0) 0 0 / 16px 12px repeat-x,
                 linear-gradient(45deg, transparent 8px, #fff 0) 0 0 / 16px 12px repeat-x; }
-  .tk::before { content: "À PRÉPARER"; display: block; background: var(--bleu); color: #fff; font-weight: 800; font-size: .74rem;
-    letter-spacing: .12em; padding: 7px 18px; border-radius: 12px 12px 0 0; }
-  .tk.pret::before { content: "PRÊT"; background: var(--vert); }
-  .tk.retire { opacity: .45; } .tk.retire::before { content: "RETIRÉ"; background: #8a8a85; }
+  .tk .etat { display: flex; justify-content: space-between; background: var(--bleu); color: #fff; font-weight: 800; font-size: .76rem;
+    letter-spacing: .1em; text-transform: uppercase; padding: 7px 18px; border-radius: 12px 12px 0 0; margin: 0; }
+  .tk .age { letter-spacing: .02em; text-transform: none; font-weight: 650; }
+  .tk .age.retard { background: #fff; color: var(--rouge); border-radius: 99px; padding: 0 8px; }
+  .tk.pret .etat { background: var(--vert); }
+  .tk.retire .etat { background: #8a8a85; }
+  .tk.retire { opacity: .7; }
   .tk.nouveau { animation: flash 1s 3; }
   @keyframes flash { 50% { box-shadow: 0 0 0 5px var(--rouge), var(--ombre); } }
-  .tk > * { margin-left: 20px; margin-right: 20px; }
-  .num { font-size: 2.6rem; font-weight: 850; letter-spacing: -.04em; margin-top: 10px; line-height: 1.1; }
+  .tk > :not(.etat) { margin-left: 20px; margin-right: 20px; }
+  .num { font-size: 2.4rem; font-weight: 850; letter-spacing: -.04em; margin-top: 8px; line-height: 1.1; }
   .tk .petit { font-size: .82rem; }
   .tk .client { font-size: 1.25rem; font-weight: 800; letter-spacing: -.01em; margin-top: 8px; }
   .tk .quand { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-weight: 700; }
   .tk .adresse { font-family: var(--mono); font-size: .95rem; margin-top: 6px; }
+  .tk .lien-tk { margin-top: 10px; padding: 7px 10px; border-radius: 8px; background: #fff4dc; color: #8a5a00; font-size: .88rem; font-weight: 650; }
   .badge { font-size: .72rem; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; padding: 3px 9px; border-radius: 99px; background: var(--fond, #f3f3f1); }
   .badge.livraison { background: var(--encre, #0d0d0d); color: #fff; }
-  .tk ul { list-style: none; padding: 12px 0; margin-top: 12px; margin-bottom: 14px; font-family: var(--mono); font-size: 1.08rem;
-    border-top: 3px dotted #c4c4bf; border-bottom: 1.5px solid var(--encre); flex: 1; }
-  .tk li { padding: 4px 0; }
-  .tk .bas { display: flex; justify-content: space-between; align-items: center; font-weight: 850; font-size: 1.15rem; letter-spacing: -.02em; }
-  .tk .bas button { font: inherit; font-size: 1rem; font-weight: 750; border: 0; border-radius: 10px; padding: 11px 22px; cursor: pointer; background: var(--bleu); color: #fff; }
-  .tk.pret .bas button { background: var(--encre); }
   .badge.sur-place { background: var(--bleu); color: #fff; }
-  .entete { max-width: none; padding: 26px 28px 0; display: flex; align-items: flex-end; gap: 18px; flex-wrap: wrap; }
-  .entete h1 { margin: 0; }
-  details.ruptures { margin-left: auto; background: #fff; border-radius: 12px; box-shadow: var(--ombre); padding: 10px 16px; min-width: 260px; }
-  details.ruptures summary { cursor: pointer; font-weight: 750; }
-  details.ruptures .liste { max-height: 50vh; overflow: auto; margin-top: 8px; columns: 2 220px; }
-  details.ruptures h4 { margin: 8px 0 2px; font-size: .78rem; text-transform: uppercase; letter-spacing: .06em; color: var(--doux); break-after: avoid; }
-  details.ruptures label { display: flex; gap: 8px; align-items: center; padding: 3px 0; font-size: .95rem; cursor: pointer; break-inside: avoid; }
-  details.ruptures label.off { color: var(--doux); text-decoration: line-through; }
-  details.ruptures input { width: 18px; height: 18px; accent-color: var(--vert); }
+  ul.lignes { list-style: none; padding: 12px 0; margin-top: 12px; margin-bottom: 14px; border-top: 3px dotted #c4c4bf; border-bottom: 1.5px solid var(--encre); flex: 1; }
+  ul.lignes > li { display: grid; grid-template-columns: 2.6em 1fr; padding: 5px 0; font-size: 1.2rem; font-weight: 750; letter-spacing: -.01em; }
+  ul.lignes .q { font-variant-numeric: tabular-nums; }
+  ul.det { grid-column: 2; list-style: none; padding: 2px 0 0; margin: 0; }
+  ul.det li { font-size: .98rem; font-weight: 500; color: #3a3a37; padding: 1px 0; }
+  .tk .bas { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-weight: 800; font-size: 1.05rem; margin-top: 10px; }
+  .tk .bas { flex-wrap: wrap; }
+  .actions-tk { display: flex; gap: 8px; flex: 1 1 100%; }
+  .actions-tk button { flex: 1; }
+  .actions-tk button.secondaire { flex: 0 1 auto; }
+  .tk .bas button { font: inherit; font-size: .95rem; font-weight: 750; border: 0; border-radius: 10px; padding: 11px 18px; cursor: pointer; }
+  .tk .bas button.principal { background: var(--bleu); color: #fff; }
+  .tk.pret .bas button.principal { background: var(--encre); }
+  .tk .bas button.secondaire { background: var(--fond); color: var(--encre); font-weight: 650; }
+  .tk .bas button:disabled { opacity: .6; cursor: wait; }
+  .tk .echec { color: var(--rouge); font-weight: 700; font-size: .9rem; min-height: 0; margin-top: 6px; }
+  .compacts .tk .num { font-size: 1.6rem; }
 </style>
 </head>
 <body>
@@ -52,26 +74,178 @@
   <div class="barre-int">
     <a class="logo-symps" href="/"><img src="/static/logo-symps.svg" alt="Symp’s" width="122" height="48"></a>
     <div class="onglets"><a class="onglet" href="/">Appels</a><a class="onglet" href="/#carte">Carte</a><span class="onglet actif">Cuisine</span></div>
-    <span class="horloge" id="maj"></span>
+    <div class="outils-cuisine">
+      <button id="btn-son" class="discret" type="button">Activer le son</button>
+      <span id="synchro" class="synchro" aria-live="polite"></span>
+    </div>
   </div>
 </nav>
-<div class="entete"><h1>Commandes</h1>
+<div class="entete">
+  <h1>Commandes</h1>
+  <span id="compteurs" class="compteurs"></span>
   <details class="ruptures" id="ruptures"><summary id="ruptures-titre">Ruptures</summary>
     <p class="petit" style="margin:6px 0 0">Décochez ce qui manque : l'assistante ne le propose plus dès le prochain appel.</p>
-    <div class="liste" id="ruptures-liste"></div></details></div>
-<main><div id="tickets" class="tickets"><p>Aucun ticket aujourd'hui.</p></div></main>
+    <div class="liste" id="ruptures-liste"></div></details>
+</div>
+<div id="hors-ligne" class="hors-ligne" role="alert" hidden></div>
+<main>
+  <div id="tickets" class="tickets"><p class="vide">Chargement…</p></div>
+  <details id="termines" class="termines" hidden><summary id="termines-titre">Retirés aujourd'hui</summary>
+    <div id="liste-termines" class="tickets compacts"></div></details>
+</main>
 <script>
 "use strict";
 const euros = (c) => Math.floor(c / 100) + "," + String(c % 100).padStart(2, "0") + " €";
-const vus = new Set(); let premier = true;
+const heure = (d) => d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+const ORDRE = { "à préparer": 0, "prêt": 1, "retiré": 2 };
+const vus = new Set();
+let premier = true, enCours = false, derniereSynchro = null, perteDepuis = null, son = null, dernier = [];
+
 function el(tag, cls, txt) { const e = document.createElement(tag); if (cls) e.className = cls; if (txt !== undefined) e.textContent = txt; return e; }
+
 async function lire(url, options) {
   const r = await fetch(url, options);
   if (r.status === 401) { location.href = "/connexion"; throw new Error("connexion"); }
+  if (!r.ok) throw new Error("HTTP " + r.status);
   return r.json();
 }
+
+// ---------------------------------------------------------------- son des nouveaux tickets
+document.getElementById("btn-son").onclick = () => {
+  if (son) { son.close(); son = null; } else { son = new AudioContext(); bip(); }
+  document.getElementById("btn-son").textContent = son ? "Son activé" : "Activer le son";
+};
+function bip() {
+  if (!son) return;
+  for (const [t, f] of [[0, 880], [0.18, 1175]]) {
+    const o = son.createOscillator(), g = son.createGain();
+    o.frequency.value = f; o.connect(g); g.connect(son.destination);
+    g.gain.setValueAtTime(0.0001, son.currentTime + t);
+    g.gain.exponentialRampToValueAtTime(0.3, son.currentTime + t + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, son.currentTime + t + 0.16);
+    o.start(son.currentTime + t); o.stop(son.currentTime + t + 0.17);
+  }
+}
+
+// ---------------------------------------------------------------- état de la connexion
+function afficherSynchro() {
+  const s = document.getElementById("synchro"), h = document.getElementById("hors-ligne");
+  if (perteDepuis) {
+    s.className = "synchro perdue";
+    s.textContent = "Hors ligne";
+    h.hidden = false;
+    h.textContent = `Connexion perdue depuis ${heure(perteDepuis)}. Les tickets ci-dessous datent de ${derniereSynchro ? heure(derniereSynchro) : "—"} : ` +
+      "les commandes passées entre-temps s'afficheront dès le retour du réseau.";
+  } else {
+    s.className = "synchro";
+    s.textContent = derniereSynchro ? "En direct · " + heure(derniereSynchro) : "";
+    h.hidden = true;
+  }
+}
+
+// ---------------------------------------------------------------- changement de statut
+async function changer(t, statut, carteTk, bouton) {
+  const msg = carteTk.querySelector(".echec");
+  msg.textContent = "";
+  for (const b of carteTk.querySelectorAll("button")) b.disabled = true;
+  bouton.textContent = "…";
+  try {
+    const r = await lire(`/api/tickets/${t.id}/statut`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ statut }) });
+    if (!r.ok) throw new Error();
+  } catch (e) {
+    afficher(dernier);
+    const ici = document.querySelector(`[data-id="${t.id}"] .echec`);
+    if (ici) ici.textContent = "Non enregistré : vérifiez la connexion et réessayez.";
+    return;
+  }
+  charger();
+}
+
+// ---------------------------------------------------------------- affichage
+function ligneArticle(l) {
+  const li = el("li");
+  li.append(el("span", "q", l.quantite + " ×"), el("span", "t", l.titre || l.designation));
+  if (l.titre && l.details && l.details.length) {
+    const d = el("ul", "det");
+    for (const x of l.details) d.append(el("li", "", "↳ " + x));
+    li.append(d);
+  }
+  return li;
+}
+
+function carteTicket(t, tous, compact) {
+  const pret = t.statut === "prêt", retire = t.statut === "retiré";
+  const c = el("article", "tk" + (pret ? " pret" : retire ? " retire" : "") + (!premier && !vus.has(t.id) ? " nouveau" : ""));
+  c.dataset.id = t.id;
+  const age = Math.max(0, Math.round((Date.now() - new Date(t.cree_le)) / 60000));
+  const etat = el("div", "etat", retire ? "Retiré" : pret ? "Prêt" : "À préparer");
+  if (!retire) etat.append(el("span", "age" + (!pret && age >= 15 ? " retard" : ""), age < 1 ? "à l'instant" : `il y a ${age} min`));
+  c.append(etat);
+  c.append(el("div", "num", "n° " + t.numero));
+  c.append(el("div", "petit", `${t.cree_le.slice(11, 16)} · ${t.canal === "telephone" ? "Téléphone" + (t.client ? " " + t.client : "") : "Test micro"}`));
+  if (t.nom) c.append(el("div", "client", t.nom));
+  const livraison = t.mode === "livraison", surPlace = t.mode === "sur_place";
+  if (t.mode || t.heure_prevue) {
+    const q = el("div", "quand");
+    q.append(el("span", "badge" + (livraison ? " livraison" : surPlace ? " sur-place" : ""), livraison ? "Livraison" : surPlace ? "Sur place" : "À emporter"));
+    if (t.heure_prevue) q.append(el("span", "", (livraison ? "vers " : "pour ") + t.heure_prevue.replace(":", " h ")));
+    c.append(q);
+  }
+  if (livraison && t.adresse) c.append(el("div", "adresse", t.adresse));
+  // Le client rappelle (oubli, ajout) : c'est un nouveau ticket ; on le relie au précédent.
+  const avant = t.client && tous.find((x) => x.client === t.client && x.numero < t.numero && x.statut !== "retiré");
+  if (avant) c.append(el("div", "lien-tk", `Même numéro que le n° ${avant.numero} : à servir ensemble ?`));
+  if (!compact) {
+    const ul = el("ul", "lignes");
+    for (const l of t.lignes) ul.append(ligneArticle(l));
+    c.append(ul);
+  }
+  const bas = el("div", "bas");
+  bas.append(el("span", "", "Total " + euros(t.total)));
+  const actions = el("span", "actions-tk");
+  const bouton = (txt, statut, cls) => { const b = el("button", cls, txt); b.type = "button"; b.onclick = () => changer(t, statut, c, b); actions.append(b); };
+  if (!pret && !retire) bouton("Prêt", "prêt", "principal");
+  if (pret) { bouton("Remettre en préparation", "à préparer", "secondaire"); bouton("Retiré", "retiré", "principal"); }
+  if (retire) bouton("Rouvrir", "prêt", "secondaire");
+  bas.append(actions);
+  c.append(bas, el("div", "echec"));
+  return c;
+}
+
+function afficher(liste) {
+  const actifs = liste.filter((t) => t.statut !== "retiré")
+    .sort((a, b) => ORDRE[a.statut] - ORDRE[b.statut] || a.numero - b.numero);  // le plus ancien d'abord
+  const termines = liste.filter((t) => t.statut === "retiré").sort((a, b) => b.numero - a.numero);
+  const div = document.getElementById("tickets");
+  div.replaceChildren(...(actifs.length ? actifs.map((t) => carteTicket(t, liste, false)) : [el("p", "vide", "Aucune commande en attente.")]));
+  const ft = document.getElementById("termines");
+  ft.hidden = !termines.length;
+  document.getElementById("termines-titre").textContent = `Retirés aujourd'hui (${termines.length})`;
+  document.getElementById("liste-termines").replaceChildren(...termines.map((t) => carteTicket(t, liste, true)));
+  const n = (s) => liste.filter((t) => t.statut === s).length;
+  document.getElementById("compteurs").textContent = `${n("à préparer")} à préparer · ${n("prêt")} prêt${n("prêt") > 1 ? "s" : ""}`;
+}
+
+async function charger() {
+  if (enCours) return;
+  enCours = true;
+  try {
+    const r = await lire("/api/tickets");
+    const nouveaux = r.tickets.filter((t) => !vus.has(t.id));
+    dernier = r.tickets;
+    afficher(dernier);
+    if (!premier && nouveaux.length) bip();
+    for (const t of r.tickets) vus.add(t.id);
+    premier = false;
+    derniereSynchro = new Date(); perteDepuis = null;
+  } catch (e) {
+    perteDepuis = perteDepuis || new Date();  // on garde les tickets déjà affichés
+  } finally { enCours = false; afficherSynchro(); }
+}
+
 async function chargerRuptures() {
-  const r = await lire("/api/carte");
+  let r;
+  try { r = await lire("/api/carte"); } catch (e) { return; }
   if (!r.ok) return;
   const liste = document.getElementById("ruptures-liste");
   const off = r.articles.filter((a) => !a.disponible).length;
@@ -80,53 +254,19 @@ async function chargerRuptures() {
   for (const a of r.articles) {
     if (a.categorie !== cat) { cat = a.categorie; enfants.push(el("h4", "", cat)); }
     const lab = el("label", a.disponible ? "" : "off");
-    const i = document.createElement("input"); i.type = "checkbox"; i.checked = a.disponible;
+    const i = document.createElement("input"); i.type = "checkbox"; i.className = "bascule"; i.checked = a.disponible;
     i.onchange = async () => {
       i.disabled = true;
-      await lire("/api/ruptures", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ article_id: a.id, disponible: i.checked }) });
+      try {
+        await lire("/api/ruptures", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ article_id: a.id, disponible: i.checked }) });
+      } catch (e) { i.checked = !i.checked; }
       chargerRuptures();
     };
     lab.append(i, a.nom); enfants.push(lab);
   }
   liste.replaceChildren(...enfants);
 }
-async function statut(id, s) {
-  await lire(`/api/tickets/${id}/statut`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ statut: s }) });
-  charger();
-}
-async function charger() {
-  try {
-    const r = await lire("/api/tickets");
-    const div = document.getElementById("tickets");
-    if (!r.tickets.length) { div.replaceChildren(el("p", "", "Aucun ticket aujourd'hui.")); }
-    else div.replaceChildren(...r.tickets.map((t) => {
-      const c = el("div", "tk" + (t.statut === "prêt" ? " pret" : t.statut === "retiré" ? " retire" : "") + (!premier && !vus.has(t.id) ? " nouveau" : ""));
-      vus.add(t.id);
-      c.append(el("div", "num", "n° " + t.numero));
-      c.append(el("div", "petit", `${t.cree_le.slice(11, 16)} · ${t.canal === "telephone" ? "Téléphone" + (t.client ? " " + t.client : "") : "Test micro"}`));
-      if (t.nom) c.append(el("div", "client", "Au nom de " + t.nom));
-      const livraison = t.mode === "livraison", surPlace = t.mode === "sur_place";
-      if (t.mode || t.heure_prevue) {
-        const q = el("div", "quand");
-        q.append(el("span", "badge" + (livraison ? " livraison" : surPlace ? " sur-place" : ""), livraison ? "Livraison" : surPlace ? "Sur place" : "À emporter"));
-        if (t.heure_prevue) q.append(el("span", "", (livraison ? "vers " : "pour ") + t.heure_prevue.replace(":", " h ")));
-        c.append(q);
-      }
-      if (livraison && t.adresse) c.append(el("div", "adresse", t.adresse));
-      const ul = el("ul");
-      for (const l of t.lignes) ul.append(el("li", "", `${l.quantite} × ${l.designation}`));
-      c.append(ul);
-      const bas = el("div", "bas"); bas.append(el("span", "", "Total " + euros(t.total)));
-      const b = el("span");
-      if (t.statut === "à préparer") { const x = el("button", "discret", "Prêt"); x.onclick = () => statut(t.id, "prêt"); b.append(x); }
-      if (t.statut === "prêt") { const x = el("button", "discret", "Retiré"); x.onclick = () => statut(t.id, "retiré"); b.append(x); }
-      bas.append(b); c.append(bas);
-      return c;
-    }));
-    premier = false;
-    document.getElementById("maj").textContent = "Mis à jour à " + new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
-  } catch (e) { document.getElementById("maj").textContent = "Connexion perdue. Vérifiez que Symp's tourne sur l'ordinateur du restaurant."; }
-}
+
 charger(); setInterval(charger, 2000);
 chargerRuptures(); setInterval(() => { if (!document.getElementById("ruptures").open) chargerRuptures(); }, 30000);
 </script>

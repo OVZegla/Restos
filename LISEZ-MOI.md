@@ -145,6 +145,16 @@ démonstration : on montre la vue du restaurateur, puis on ouvre les coulisses s
 | **Tableau de bord** | appels, commandes, chiffre d'affaires, heures de pointe, articles vendus |
 | **Cuisine** (`/cuisine`) | tickets en direct, « Prêt » puis « Retiré », panneau « Ruptures » |
 
+Écran cuisine (pensé pour une tablette) :
+- chaque ligne en gros (« 2 × Grande frite »), les précisions dessous (« ↳ Sauce Andalouse ») ;
+- le plus ancien d'abord, avec son âge (« il y a 18 min » encadré au-delà de 15 min) ;
+- « Prêt » par erreur : « Remettre en préparation » ; « Retiré » par erreur : « Rouvrir » (section « Retirés aujourd'hui ») ;
+- si l'enregistrement échoue, le ticket ne change pas et un message le dit ;
+- coupure réseau : les tickets restent affichés, un bandeau rouge donne l'heure de la dernière mise à jour, tout revient seul au retour du réseau (sans doublon) ;
+- un client qui rappelle crée un nouveau ticket, signalé « Même numéro que le n° X » ; un ticket envoyé n'est jamais modifié en silence ;
+- « Activer le son » : un bip à chaque nouvelle commande.
+- Pas d'intégration caisse pour l'instant : le ticket est à ressaisir en caisse si le restaurant encaisse par ce moyen.
+
 - **Carte** : la première modification copie la carte Excel en « carte maison », modifiable sur la
   page ; le classeur n'est plus lu ensuite (un admin peut y revenir : Carte > Configuration). Un prix
   vide ou nul est refusé. Une taille nommée « en menu » déclenche la question de la boisson ; un

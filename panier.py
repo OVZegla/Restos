@@ -293,6 +293,7 @@ class Panier:
             "lignes": [{
                 "ligne": l["ligne"], "article_id": l["article_id"], "designation": l["designation"],
                 "nom": l["nom"], "variante": l["variante"], "options": l["options"], "choix": l["choix"],
+                **lecture_cuisine(l),
                 "quantite": l["quantite"], "prix_unitaire": l["prix_unitaire"], "sous_total": l["sous_total"],
                 "prix_unitaire_texte": euros(l["prix_unitaire"]), "sous_total_texte": euros(l["sous_total"]),
                 "sources": sources_ligne(l),
@@ -350,6 +351,18 @@ def designation(l: dict) -> str:
                               f"boisson : {v}" if k == "boisson" else v
                               for k, v in l["choix"].items()) + ")"
     return re.sub(r"\s+", " ", d).strip()
+
+
+def lecture_cuisine(l: dict) -> dict:
+    """Pour l'écran cuisine : l'article en gros, puis une précision par ligne (« Sauce Andalouse »)."""
+    titre = l["nom"]
+    if l.get("variante_libelle") and normaliser(l["variante_libelle"]) not in normaliser(titre):
+        titre += f" {l['variante_libelle']}"
+    details = [o if o.startswith("en ") else f"+ {o}" for o in l.get("options_libelles", [])]
+    for k, v in (l.get("choix") or {}).items():
+        details.append(f"Sauce {v}" if k == "sauce" and not normaliser(v).startswith("sans") else
+                       f"Boisson : {v}" if k == "boisson" else v[:1].upper() + v[1:])
+    return {"titre": re.sub(r"\s+", " ", titre).strip(), "details": [d[:1].upper() + d[1:] for d in details]}
 
 
 def sources_ligne(l: dict) -> str:

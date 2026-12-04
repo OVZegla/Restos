@@ -160,11 +160,39 @@ try {
   await cuisine.goto(`http://localhost:${PORT}/cuisine`);
   await cuisine.waitForSelector(".tk");
   const tk = await cuisine.textContent(".tk");
-  ok(tk.includes("Au nom de Dupont") && tk.includes("n° 1") && tk.includes("Cheese Burger") && tk.includes("2 × Canettes") && tk.includes("9,00 €"), "ticket : " + tk.replace(/\s+/g, " "));
+  ok(tk.includes("Dupont") && tk.includes("n° 1") && tk.includes("Cheese Burger") && tk.includes("↳ Sauce Andalouse") && tk.includes("Canettes")
+    && tk.includes("↳ Coca") && tk.includes("9,00 €") && /il y a|à l.instant/.test(tk), "ticket : " + tk.replace(/\s+/g, " "));
+  ok((await cuisine.textContent("#synchro")).startsWith("En direct"), "état : " + await cuisine.textContent("#synchro"));
+  const bloquer = (route) => route.abort();
+  await cuisine.route("**/api/tickets/*/statut", bloquer);
+  await cuisine.click(".tk button:has-text('Prêt')");
+  await cuisine.waitForFunction(() => document.querySelector(".tk .echec").textContent.length > 0);
+  ok(!(await cuisine.$(".tk.pret")), "échec d'enregistrement : le ticket reste « à préparer » avec le message « " + await cuisine.textContent(".tk .echec") + " »");
+  await cuisine.unroute("**/api/tickets/*/statut", bloquer);
   await cuisine.click(".tk button:has-text('Prêt')");
   await cuisine.waitForSelector(".tk.pret");
   ok(true, "ticket passé à « prêt »");
   await cuisine.screenshot({ path: path.join(sortie, "cuisine.png") });
+  await cuisine.click(".tk button:has-text('Remettre en préparation')");
+  await cuisine.waitForFunction(() => document.querySelector(".tk") && !document.querySelector(".tk.pret"));
+  ok(true, "« prêt » par erreur : remis en préparation");
+  await cuisine.click(".tk button:has-text('Prêt')");
+  await cuisine.waitForSelector(".tk.pret");
+  await cuisine.click(".tk button:has-text('Retiré')");
+  await cuisine.waitForSelector("#termines:not([hidden])");
+  ok((await cuisine.textContent("#tickets")).includes("Aucune commande en attente") && (await cuisine.textContent("#termines-titre")).includes("(1)"), "retiré : rangé dans « Retirés aujourd'hui (1) »");
+  await cuisine.click("#termines summary");
+  await cuisine.click("#liste-termines button:has-text('Rouvrir')");
+  await cuisine.waitForSelector("#tickets .tk.pret");
+  ok(true, "ticket retiré par erreur : rouvert");
+  await cuisine.route("**/api/tickets", bloquer);
+  await cuisine.waitForSelector("#hors-ligne:not([hidden])", { timeout: 6000 });
+  ok(await cuisine.isVisible("#tickets .tk") && (await cuisine.textContent("#synchro")) === "Hors ligne",
+    "coupure réseau : tickets gardés, « " + (await cuisine.textContent("#hors-ligne")).slice(0, 60) + "… »");
+  await cuisine.screenshot({ path: path.join(sortie, "cuisine_hors_ligne.png") });
+  await cuisine.unroute("**/api/tickets", bloquer);
+  await cuisine.waitForSelector("#hors-ligne", { state: "hidden", timeout: 6000 });
+  ok((await cuisine.$$("#tickets .tk")).length === 1, "retour du réseau : bandeau retiré, aucun doublon");
 
   console.log("6. Micro refusé");
   const p2 = await ctx.newPage();
