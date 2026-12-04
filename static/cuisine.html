@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Cuisine — tickets</title>
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🧾</text></svg>">
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/style.css">
 <style>
   main { max-width: none; padding: 26px 28px 40px; }
@@ -24,6 +24,11 @@
   .tk > * { margin-left: 20px; margin-right: 20px; }
   .num { font-size: 2.6rem; font-weight: 850; letter-spacing: -.04em; margin-top: 10px; line-height: 1.1; }
   .tk .petit { font-size: .82rem; }
+  .tk .client { font-size: 1.25rem; font-weight: 800; letter-spacing: -.01em; margin-top: 8px; }
+  .tk .quand { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-weight: 700; }
+  .tk .adresse { font-family: var(--mono); font-size: .95rem; margin-top: 6px; }
+  .badge { font-size: .72rem; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; padding: 3px 9px; border-radius: 99px; background: var(--fond, #f3f3f1); }
+  .badge.livraison { background: var(--encre, #0d0d0d); color: #fff; }
   .tk ul { list-style: none; padding: 12px 0; margin-top: 12px; margin-bottom: 14px; font-family: var(--mono); font-size: 1.08rem;
     border-top: 3px dotted #c4c4bf; border-bottom: 1.5px solid var(--encre); flex: 1; }
   .tk li { padding: 4px 0; }
@@ -35,12 +40,12 @@
 <body>
 <nav class="barre">
   <div class="barre-int">
-    <a class="logo-symps" href="/">Symp’s</a>
+    <a class="logo-symps" href="/"><img src="/static/logo-symps.svg" alt="Symp’s" width="122" height="48"></a>
     <div class="onglets"><a class="onglet" href="/">Appels</a><a class="onglet" href="/#carte">Carte</a><span class="onglet actif">Cuisine</span></div>
     <span class="horloge">Actualisation toutes les 2 s — <span id="maj"></span></span>
   </div>
 </nav>
-<div style="max-width:none;padding:26px 28px 0"><h1>Commandes à emporter</h1><p class="petit" style="margin:6px 0 0">Paiement au retrait</p></div>
+<div style="max-width:none;padding:26px 28px 0"><h1>Commandes</h1><p class="petit" style="margin:6px 0 0">Paiement au retrait ou à la livraison</p></div>
 <main><div id="tickets" class="tickets"><p>Aucun ticket aujourd'hui.</p></div></main>
 <script>
 "use strict";
@@ -61,6 +66,15 @@ async function charger() {
       vus.add(t.id);
       c.append(el("div", "num", "n° " + t.numero));
       c.append(el("div", "petit", `${t.cree_le.slice(11, 16)} — ${t.canal === "telephone" ? "téléphone" + (t.client ? " " + t.client : "") : "test micro"} — ${t.statut}`));
+      if (t.nom) c.append(el("div", "client", "Au nom de " + t.nom));
+      const livraison = t.mode === "livraison";
+      if (livraison || t.heure_prevue) {
+        const q = el("div", "quand");
+        q.append(el("span", "badge" + (livraison ? " livraison" : ""), livraison ? "Livraison" : "À emporter"));
+        if (t.heure_prevue) q.append(el("span", "", (livraison ? "vers " : "pour ") + t.heure_prevue.replace(":", " h ")));
+        c.append(q);
+      }
+      if (livraison && t.adresse) c.append(el("div", "adresse", t.adresse));
       const ul = el("ul");
       for (const l of t.lignes) ul.append(el("li", "", `${l.quantite} × ${l.designation}`));
       c.append(ul);

@@ -90,6 +90,7 @@ async function chargerEtat() {
     el("li", {}, "Téléphone : ", e.telephone.webhook ? "webhook SIP actif" : "non configuré (micro local uniquement)",
       e.telephone.transfert ? " — transfert vers l'équipe configuré" : ""),
     el("li", {}, `Appels en cours : ${e.appels_actifs}/${e.max_appels} — durée max ${e.duree_max_s} s`),
+    e.service ? el("li", {}, "Service : " + e.service.resume + " (réglable dans .env)") : null,
   );
   if (!e.cle_configuree) $("btn-micro").title = "Clé OpenAI absente";
   return e;
@@ -344,6 +345,7 @@ function ouvrirOnglet(nom) {
   for (const b of document.querySelectorAll(".onglet")) b.classList.toggle("actif", b.dataset.onglet === nom);
   for (const p of document.querySelectorAll(".panneau")) p.hidden = p.id !== "onglet-" + nom;
   if (nom === "tickets") chargerTickets();
+  if (nom === "bord") chargerBord();
   history.replaceState(null, "", nom === "appels" ? location.pathname : "#" + nom);
 }
 
@@ -358,6 +360,11 @@ function afficherAppel(e) {
     e.recap && !e.recap.complet ? "À confirmer" :
     ["abandonne", "termine"].includes(e.etat) ? "Non envoyé (appel terminé)" :
     e.panier.lignes.length ? "En cours" : "En attente de la commande";
+  const ic = e.infos_client || {};
+  const tc = $("ticket-client");
+  const client = e.ticket ? e.ticket : { nom: ic.nom, mode: ic.mode, adresse: ic.adresse, heure_prevue: ic.heure_prevue };
+  tc.hidden = !(client.nom || client.mode || client.adresse || client.heure_prevue);
+  tc.replaceChildren(...lignesClient(client));
   const j = $("journal");
   j.replaceChildren();
   for (const x of e.journal) ajouterJournal(x);
@@ -460,6 +467,16 @@ function majControle() {
 }
 
 // ---------------------------------------------------------------- tickets
+function lignesClient(t) {
+  const out = [];
+  if (t.nom) out.push(el("div", {}, "Au nom de ", el("b", {}, t.nom)));
+  const livraison = t.mode === "livraison";
+  if (livraison || t.heure_prevue) out.push(el("div", {}, el("span", { class: "badge" + (livraison ? " livraison" : "") }, livraison ? "Livraison" : "À emporter"),
+    t.heure_prevue ? ` ${livraison ? "vers" : "pour"} ${t.heure_prevue.replace(":", " h ")}` : ""));
+  if (livraison && t.adresse) out.push(el("div", {}, t.adresse));
+  return out;
+}
+
 async function chargerTickets() {
   const r = await api("/api/tickets");
   const div = $("tickets");
@@ -469,9 +486,80 @@ async function chargerTickets() {
   if (!r.tickets || !r.tickets.length) { div.textContent = "Aucun ticket aujourd'hui."; return; }
   div.replaceChildren(...r.tickets.slice(0, 24).map((t) => el("div", { class: "ticket" },
     el("strong", {}, `n°${t.numero} — ${euros(t.total)}`),
-    el("div", { class: "meta" }, `${t.cree_le.slice(11, 16)} — ${t.canal === "telephone" ? "téléphone" : "test micro"} — ${t.statut}`),
+    el("div", { class: "meta" }, `${t.cree_le.slice(11, 16)} — ${t.canal === "telephone" ? "téléphone" + (t.client ? " " + t.client : "") : "test micro"} — ${t.statut}`),
+    ...(t.nom || t.mode === "livraison" || t.heure_prevue ? [el("div", { class: "client" }, ...lignesClient(t))] : []),
     el("div", { class: "lignes" }, ...t.lignes.map((l) => el("div", {}, `${l.quantite} × ${l.designation}`))))));
 }
+
+// ---------------------------------------------------------------- tableau de bord
+let bordJours = 1;
+const fmtDuree = (s) => s == null ? "—" : s < 60 ? `${Math.round(s)} s` : `${Math.floor(s / 60)} min ${String(Math.round(s % 60)).padStart(2, "0")}`;
+const fmtUsd = (v, n = 2) => v == null ? "—" : `${v.toFixed(n).replace(".", ",")} $`;
+
+function tuile(titre, valeur, sous) {
+  return el("div", { class: "tuile" }, el("h3", {}, titre), el("div", { class: "valeur" }, valeur), el("div", { class: "sous" }, sous || "\u00a0"));
+}
+
+function barres(div, items, texte, vide) {
+  if (!items.length) { div.replaceChildren(el("p", { class: "vide" }, vide)); return; }
+  const max = Math.max(...items.map((x) => x.valeur), 1);
+  div.replaceChildren(...items.map((x) => el("div", { class: "barre-ligne", title: x.titre || "" },
+    el("span", {}, x.libelle),
+    el("div", { class: "piste" }, el("div", { class: "rempli", style: `width:${(100 * x.valeur / max).toFixed(1)}%` })),
+    el("span", { class: "chiffre" }, texte(x)))));
+}
+
+async function chargerBord() {
+  const st = await api("/api/statistiques?jours=" + bordJours);
+  if (st.ok === false) return;
+  const taux = st.taux_commande == null ? "—" : Math.round(st.taux_commande * 100) + " %";
+  $("bord-kpis").replaceChildren(
+    tuile("Appels", st.appels, `${st.canaux.telephone} au téléphone, ${st.canaux.navigateur} en test micro` + (st.en_cours ? ` — ${st.en_cours} en cours` : "")),
+    tuile("Commandes", st.commandes, `${taux} des appels terminés` + (st.modes.livraison ? ` — ${st.modes.livraison} en livraison` : "")),
+    tuile("Chiffre d'affaires", euros(st.chiffre_affaires), st.panier_moyen != null ? `panier moyen ${euros(st.panier_moyen)}` : "aucune commande"),
+    tuile("Coût IA", fmtUsd(st.cout_total_usd), st.cout_par_commande_usd != null ? `${fmtUsd(st.cout_par_commande_usd, 3)} par commande` : `${fmtUsd(st.cout_par_appel_usd, 3)} par appel`),
+    tuile("Durée moyenne", fmtDuree(st.duree_moyenne_s), st.duree_moyenne_commande_s != null ? `${fmtDuree(st.duree_moyenne_commande_s)} pour une commande` : ""),
+    tuile("Temps de réponse", st.latence_mediane_ms != null ? `${(st.latence_mediane_ms / 1000).toFixed(1).replace(".", ",")} s` : "—", "médiane, fin de parole → réponse"),
+  );
+  // Appels par heure : plage des heures actives (au moins 11 h – 22 h).
+  const actives = st.heures.filter((h) => h.appels).map((h) => h.heure);
+  const de = Math.min(11, ...actives), a = Math.max(22, ...actives);
+  const heures = st.heures.slice(de, a + 1);
+  const max = Math.max(...heures.map((h) => h.appels), 1);
+  $("bord-heures").replaceChildren(...heures.map((h) => {
+    const col = el("div", { class: "col", title: `${h.heure} h : ${h.appels} appel${h.appels > 1 ? "s" : ""}, ${h.commandes} commande${h.commandes > 1 ? "s" : ""}` });
+    if (h.appels) {
+      const autres = h.appels - h.commandes;
+      if (autres) col.append(el("div", { class: "seg autres", style: `height:${(100 * autres / max).toFixed(1)}%` }));
+      if (h.commandes) col.append(el("div", { class: "seg commandes", style: `height:${(100 * h.commandes / max).toFixed(1)}%` }));
+      col.append(el("span", { class: "nb", style: `bottom:calc(${(100 * h.appels / max).toFixed(1)}% + 4px)` }, h.appels));
+    }
+    return col;
+  }));
+  const axe = el("div", { class: "histo-axe" }, ...heures.map((h) => el("span", {}, h.heure % 2 === 0 ? `${h.heure}h` : "")));
+  $("bord-heures").nextElementSibling?.classList.contains("histo-axe") ? $("bord-heures").nextElementSibling.replaceWith(axe) : $("bord-heures").after(axe);
+  const termines = st.termines || 0;
+  barres($("bord-etapes"), st.etapes.map((e) => ({ libelle: e.libelle, valeur: e.nombre })),
+    (x) => `${x.valeur} (${Math.round(100 * x.valeur / Math.max(termines, 1))} %)`, "Aucun appel terminé sur la période.");
+  barres($("bord-articles"), st.articles.map((x) => ({ libelle: x.nom, valeur: x.quantite, ventes: x.ventes })),
+    (x) => `${x.valeur} — ${euros(x.ventes)}`, "Aucun article vendu sur la période.");
+  const tb = $("bord-derniers").querySelector("tbody");
+  tb.replaceChildren(...(st.derniers.length ? st.derniers.map((d) => el("tr", {},
+    el("td", {}, (bordJours > 1 ? d.debut.slice(8, 10) + "/" + d.debut.slice(5, 7) + " " : "") + d.debut.slice(11, 16)),
+    el("td", {}, d.canal === "telephone" ? "Téléphone" : "Test micro"),
+    el("td", {}, fmtDuree(d.duree_s)),
+    el("td", {}, d.etape_libelle),
+    el("td", {}, d.ticket ? `n°${d.ticket} — ${euros(d.total)}` + (d.nom ? ` — ${d.nom}` : "") : "—"),
+    el("td", {}, d.cout_usd != null ? d.cout_usd.toFixed(3).replace(".", ",") + " $" : "—"))) :
+    [el("tr", {}, el("td", { colspan: "6", class: "vide" }, "Aucun appel sur la période."))]));
+}
+
+for (const b of document.querySelectorAll(".periode")) b.addEventListener("click", () => {
+  bordJours = parseInt(b.dataset.jours, 10);
+  for (const x of document.querySelectorAll(".periode")) x.classList.toggle("actif", x === b);
+  chargerBord();
+});
+setInterval(() => { if (!$("onglet-bord").hidden) chargerBord(); }, 10000);
 
 // ---------------------------------------------------------------- branchements
 $("btn-micro").addEventListener("click", demarrer);
@@ -504,7 +592,7 @@ $("btn-recharger").addEventListener("click", async () => {
 window.addEventListener("beforeunload", () => { if (appelId && pc) navigator.sendBeacon && fetch("/api/appels/" + appelId + "/raccrocher", { method: "POST", keepalive: true }); });
 
 for (const b of document.querySelectorAll(".onglet")) b.addEventListener("click", () => ouvrirOnglet(b.dataset.onglet));
-if (["#carte", "#tickets"].includes(location.hash)) ouvrirOnglet(location.hash.slice(1));
+if (["#carte", "#tickets", "#bord"].includes(location.hash)) ouvrirOnglet(location.hash.slice(1));
 requestAnimationFrame(dessinerOnde);
 chargerEtat(); chargerCarte(); chargerTickets();
 setInterval(chargerTickets, 5000);

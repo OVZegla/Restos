@@ -15,7 +15,9 @@ import hmac
 import json
 import shutil
 import sys
+import sqlite3
 import time
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -25,7 +27,8 @@ ICI = Path(__file__).resolve().parent
 sys.path.insert(0, str(ICI / "outils"))
 
 import cuisine  # noqa: E402
-from commande import MoteurCommande, analyser_confirmation, extraire_total  # noqa: E402
+from commande import (MoteurCommande, Service, analyser_confirmation, extraire_total, heure_parlee,  # noqa: E402
+                      instructions, lire_heure, outils)
 from faux_openai import CLE_VALIDE, FauxOpenAI  # noqa: E402
 from menu import Carte, PrixIllisible, euros, euros_parle, prix_en_centimes  # noqa: E402
 from panier import ErreurPanier, Panier, chiffrer  # noqa: E402
@@ -242,7 +245,7 @@ def test_derniere_proposition_avant_la_fin(catalogue, dossier_fictif):
         await _dire(m, "u2", "Non merci.")
         s = await _outils(m, "r2", [("c3", "terminer_commande", {})])
         assert _res(s, "c3")["dire"] == "Parfait ! 1 Frite petite. Ça fera 2 euros 50 à régler au retrait. À bientôt !"
-        assert _meta(s) == {"symps": f"final-{m.panier.version}"}
+        assert _meta(s) == {"symps": f"final-{m.recap['cle']}"}
 
     lancer(scenario())
 
@@ -348,7 +351,7 @@ def test_scenario_complet_interruption_correction_fin(catalogue, dossier_fictif)
         s = await _outils(m, "r2", [("c4", "terminer_commande", {})])
         assert _res(s, "c4")["dire"].endswith("Ça fera 10 euros 10 à régler au retrait. À bientôt !")
         meta = _meta(s)
-        assert meta == {"symps": f"final-{m.panier.version}"}
+        assert meta == {"symps": f"final-{m.recap['cle']}"}
         # La phrase de fin est coupée par une correction : pas de ticket
         await _lire(m, "r3", "Parfait ! 1 Burger maison seul…", metadata=meta, couper="u3")
         await m.recevoir(ev("input_audio_buffer.speech_stopped", item_id="u3"))
@@ -865,6 +868,201 @@ def test_trolls_raccroches_au_telephone(dossier_fictif):
             assert len(faux.actions("hangup")) == 1 and cuisine.tickets() == []
         finally:
             await wh.close()
+            await _fermer(client, sv)
+
+    lancer(scenario())
+
+
+# --------------------------------------------------------------------------- nom, heure de retrait, livraison
+SOIR = datetime(2026, 12, 4, 19, 32)
+
+
+def test_heures_parlees_et_lues():
+    assert heure_parlee(datetime(2026, 1, 1, 19, 50)) == "19 heures 50"
+    assert heure_parlee(datetime(2026, 1, 1, 20, 0)) == "20 heures"
+    assert heure_parlee(datetime(2026, 1, 1, 12, 15)) == "midi 15"
+    assert heure_parlee(datetime(2026, 1, 1, 1, 0)) == "1 heure"
+    assert lire_heure("20:30", SOIR).strftime("%H:%M") == "20:30"
+    assert lire_heure("20h", SOIR).strftime("%H:%M") == "20:00"
+    assert lire_heure("8h30", SOIR).strftime("%H:%M") == "20:30"  # le soir : 8h30 = 20h30
+    for mauvais in ("", "demain", "25:00", "19:00", "7h"):  # illisible ou déjà passé
+        assert lire_heure(mauvais, SOIR) is None, mauvais
+
+
+def test_service_depuis_env_et_outils():
+    sv = Config.depuis_env({}).service
+    assert (sv.demander_nom, sv.delai_retrait_min, sv.livraison) == (True, 15, False)
+    sv = Config.depuis_env({"DEMANDER_NOM": "0", "DELAI_RETRAIT_MIN": "0", "LIVRAISON": "1",
+                            "DELAI_LIVRAISON_MIN": "35"}).service
+    assert (sv.demander_nom, sv.delai_retrait_min, sv.livraison, sv.delai_livraison_min) == (False, 0, True, 35)
+    terminer = lambda o: next(x for x in o if x["name"] == "terminer_commande")["parameters"]["properties"]  # noqa: E731
+    assert set(terminer(outils(Service()))) == {"nom", "heure"}
+    assert set(terminer(outils(Service(livraison=True)))) == {"nom", "heure", "mode", "adresse"}
+    assert set(terminer(outils(Service()))) == {"nom", "heure"}  # la liste partagée n'a pas été modifiée
+
+
+def test_consignes_selon_le_service(catalogue):
+    assert "À emporter" not in instructions(catalogue, "telephone", Service())
+    i = instructions(catalogue, "telephone", Service(demander_nom=True))
+    assert "dernière question (nom)" in i and "livraison" not in i.split("Carte de")[0]
+    i = instructions(catalogue, "telephone", Service(demander_nom=True, livraison=True))
+    assert "à emporter ou en livraison" in i and "(mode, adresse, nom)" in i
+
+
+def test_nom_et_heure_de_retrait(catalogue, dossier_fictif):
+    async def scenario():
+        m = MoteurCommande("appel-n", "telephone", catalogue, horloge=Horloge(), client="+33600000000",
+                           service=Service(demander_nom=True, delai_retrait_min=15), horloge_murale=lambda: SOIR)
+        await _dire(m, "u1", "Une eau, c'est tout.")
+        s = await _outils(m, "r1", [("c1", "ajouter_article", {"article_id": "EAU", "quantite": 1}),
+                                    ("c2", "terminer_commande", {})])
+        r = _res(s, "c2")
+        assert r["pas_encore_fini"] and r["dire"] == "À quel nom ?" and m.recap is None and _meta(s) is None
+        await _lire(m, "r2", "À quel nom ?")
+        await _dire(m, "u2", "Plutôt au nom de Dupont.")  # « plutôt » : pas une correction du panier ici
+        s = await _outils(m, "r3", [("c3", "terminer_commande", {"nom": "Dupont."})])
+        fin = _res(s, "c3")["dire"]
+        assert fin == ("Parfait ! 1 Eau plate 50 cl. Ce sera prêt vers 19 heures 50, au nom de Dupont. "
+                       "Ça fera 1 euro 80 à régler au retrait. À bientôt !")
+        await _lire(m, "r4", fin, metadata=_meta(s))
+        t = cuisine.ticket_par_appel("appel-n")
+        assert (t["nom"], t["mode"], t["heure_prevue"], t["adresse"], t["client"]) == \
+            ("Dupont", "emporter", "19:50", None, "+33600000000")
+        assert m.montant_entendu()["montant"] == 180 and m.etape() == "commande"
+
+    lancer(scenario())
+
+
+def test_heure_demandee_par_le_client(catalogue, dossier_fictif):
+    async def scenario():
+        sv = Service(demander_nom=True, delai_retrait_min=15)
+        m = MoteurCommande("appel-h", "navigateur", catalogue, horloge=Horloge(), service=sv, horloge_murale=lambda: SOIR)
+        await _dire(m, "u1", "Une eau pour 20h30 au nom de Martin, c'est tout.")
+        s = await _outils(m, "r1", [("c1", "ajouter_article", {"article_id": "EAU", "quantite": 1}),
+                                    ("c2", "terminer_commande", {"nom": "Martin", "heure": "20:30"})])
+        assert "Ce sera prêt pour 20 heures 30, au nom de Martin." in _res(s, "c2")["dire"]
+        assert m.recap["heure_prevue"] == "20:30"
+        # trop tôt pour la cuisine : on annonce l'heure possible
+        s = await _outils(m, "r2", [("c3", "terminer_commande", {"heure": "19:35"})])
+        assert "Ce sera prêt au plus tôt vers 19 heures 50, au nom de Martin." in _res(s, "c3")["dire"]
+        # sans nom demandé et sans délai : pas de phrase en plus
+        m2 = MoteurCommande("appel-h2", "navigateur", catalogue, horloge=Horloge(), service=Service())
+        await _dire(m2, "u1", "Une eau, c'est tout.")
+        s = await _outils(m2, "r1", [("c1", "ajouter_article", {"article_id": "EAU", "quantite": 1}),
+                                     ("c2", "terminer_commande", {})])
+        assert _res(s, "c2")["dire"] == "Parfait ! 1 Eau plate 50 cl. Ça fera 1 euro 80 à régler au retrait. À bientôt !"
+
+    lancer(scenario())
+
+
+def test_livraison_adresse_nom_et_correction(catalogue, dossier_fictif):
+    async def scenario():
+        sv = Service(demander_nom=True, delai_retrait_min=15, livraison=True, delai_livraison_min=40)
+        m = MoteurCommande("appel-l", "telephone", catalogue, horloge=Horloge(), service=sv, horloge_murale=lambda: SOIR)
+        await _dire(m, "u1", "Une eau, c'est tout.")
+        s = await _outils(m, "r1", [("c1", "ajouter_article", {"article_id": "EAU", "quantite": 1}),
+                                    ("c2", "terminer_commande", {})])
+        assert _res(s, "c2")["dire"] == "À emporter ou en livraison ?"
+        await _dire(m, "u2", "En livraison.")
+        s = await _outils(m, "r2", [("c3", "terminer_commande", {"mode": "livraison"})])
+        assert _res(s, "c3")["dire"] == "Quelle est l'adresse de livraison ?"
+        assert m.etape() == "infos_client"
+        await _dire(m, "u3", "12 rue des Lilas à Lille.")
+        s = await _outils(m, "r3", [("c4", "terminer_commande", {"adresse": "12 rue des Lilas, Lille"})])
+        assert _res(s, "c4")["dire"] == "À quel nom ?"
+        await _dire(m, "u4", "Durand.")
+        s = await _outils(m, "r4", [("c5", "terminer_commande", {"nom": "Durand"})])
+        fin = _res(s, "c5")["dire"]
+        assert fin == ("Parfait ! 1 Eau plate 50 cl. Livraison vers 20 heures 15 au 12 rue des Lilas, Lille, "
+                       "au nom de Durand. Ça fera 1 euro 80 à régler à la livraison. À bientôt !")
+        # le client corrige son nom pendant la phrase de fin : pas de ticket, nouvelle phrase
+        meta1 = _meta(s)
+        await _lire(m, "r5", fin, metadata=meta1, couper="u5")
+        await _dire(m, "u5", "Non, Durant avec un T.")
+        assert cuisine.ticket_par_appel("appel-l") is None
+        s = await _outils(m, "r6", [("c6", "terminer_commande", {"nom": "Durant"})])
+        fin2 = _res(s, "c6")["dire"]
+        assert "au nom de Durant" in fin2 and _meta(s) != meta1
+        await _lire(m, "r7", fin2, metadata=_meta(s))
+        t = cuisine.ticket_par_appel("appel-l")
+        assert (t["nom"], t["mode"], t["adresse"], t["heure_prevue"]) == ("Durant", "livraison", "12 rue des Lilas, Lille", "20:15")
+        assert m.montant_entendu()["montant"] == 180
+
+    lancer(scenario())
+
+
+# --------------------------------------------------------------------------- tableau de bord
+def test_etapes_d_abandon(catalogue, dossier_fictif):
+    async def scenario():
+        m = MoteurCommande("e1", "telephone", catalogue, horloge=Horloge())
+        assert m.etape() == "sans_parole"
+        await _dire(m, "u1", "Bonjour, vous êtes ouverts ?")
+        assert m.etape() == "panier_vide"
+        await _outils(m, "r1", [("c1", "ajouter_article", {"article_id": "EAU", "quantite": 1})])
+        assert m.etape() == "en_commande"
+        await _outils(m, "r2", [("c2", "terminer_commande", {})])
+        assert m.etape() == "phrase_de_fin"
+
+    lancer(scenario())
+
+
+def test_statistiques(dossier_fictif):
+    jour = datetime.now().strftime("%Y-%m-%d")
+    lignes = [{"ligne": 1, "article_id": "EAU", "nom": "Eau plate", "designation": "Eau plate 50 cl", "quantite": 2,
+               "sous_total": 360}]
+    for i, (canal, etape, cout, duree) in enumerate([("telephone", "commande", 0.04, 90), ("telephone", "panier_vide", 0.01, 20),
+                                                    ("navigateur", "commande", 0.05, 110), ("telephone", "infos_client", 0.03, 60)]):
+        cuisine.debut_appel(f"s{i}", canal)
+        if etape == "commande":
+            cuisine.enregistrer_ticket(f"s{i}", canal, lignes, 360, nom="Dupont",
+                                       mode="livraison" if i == 2 else "emporter", heure_prevue="19:50")
+        cuisine.maj_appel(f"s{i}", fin=jour + "T19:40:00", statut="terminé", duree_s=duree, cout_usd=cout,
+                          etape=etape, latences_ms=[700, 900])
+    cuisine.debut_appel("s9", "telephone")  # appel en cours
+    st = cuisine.statistiques(1)
+    assert (st["appels"], st["en_cours"], st["termines"], st["commandes"]) == (5, 1, 4, 2)
+    assert st["taux_commande"] == 0.5 and st["chiffre_affaires"] == 720 and st["panier_moyen"] == 360
+    assert st["cout_total_usd"] == 0.13 and st["cout_par_commande_usd"] == 0.065
+    assert st["duree_moyenne_s"] == 70 and st["duree_moyenne_commande_s"] == 100
+    assert st["canaux"] == {"telephone": 4, "navigateur": 1} and st["modes"] == {"emporter": 1, "livraison": 1}
+    assert {e["etape"]: e["nombre"] for e in st["etapes"]} == {"commande": 2, "panier_vide": 1, "infos_client": 1}
+    assert st["articles"] == [{"nom": "Eau plate", "quantite": 4, "ventes": 720}]
+    assert sum(h["appels"] for h in st["heures"]) == 5 and sum(h["commandes"] for h in st["heures"]) == 2
+    assert st["latence_mediane_ms"] == 900 and len(st["derniers"]) == 5
+    assert st["derniers"][0]["etape"] == "en_cours"
+    assert any(d["nom"] == "Dupont" and d["ticket"] for d in st["derniers"])
+
+
+def test_ancienne_base_migree(tmp_path):
+    chemin = tmp_path / "ancienne.db"
+    c = sqlite3.connect(chemin)
+    c.executescript("""CREATE TABLE tickets (id INTEGER PRIMARY KEY AUTOINCREMENT, appel_id TEXT NOT NULL UNIQUE,
+        jour TEXT NOT NULL, numero INTEGER NOT NULL, canal TEXT NOT NULL, cree_le TEXT NOT NULL, lignes TEXT NOT NULL,
+        total INTEGER NOT NULL, carte TEXT, client TEXT, statut TEXT NOT NULL DEFAULT 'à préparer', confirmation TEXT,
+        UNIQUE(jour, numero));
+        CREATE TABLE appels (appel_id TEXT PRIMARY KEY, canal TEXT NOT NULL, debut TEXT NOT NULL, fin TEXT,
+        statut TEXT NOT NULL, duree_s REAL, cout_usd REAL, usage TEXT, latences_ms TEXT, ticket_numero INTEGER, erreur TEXT);
+        INSERT INTO tickets(appel_id,jour,numero,canal,cree_le,lignes,total) VALUES('vieux','2026-12-03',1,'telephone',
+        '2026-12-03T12:00:00','[]',500);""")
+    c.commit()
+    c.close()
+    t = cuisine.tickets(chemin=chemin)
+    assert t[0]["total"] == 500 and t[0]["nom"] is None
+    cuisine.enregistrer_ticket("neuf", "telephone", [{"sous_total": 200}], 200, nom="Léa", chemin=chemin)
+    assert cuisine.ticket_par_appel("neuf", chemin=chemin)["nom"] == "Léa"
+
+
+def test_api_statistiques_et_service(dossier_fictif):
+    async def scenario():
+        client, app, sv = await _demarrer(dossier_fictif, None, service=Service(demander_nom=True, livraison=True))
+        try:
+            st = await (await client.get("/api/statistiques?jours=7", headers=_h())).json()
+            assert st["periode"]["jours"] == 7 and st["appels"] == 0 and st["taux_commande"] is None
+            e = await (await client.get("/api/etat", headers=_h())).json()
+            assert e["service"]["livraison"] is True and "livraison proposée" in e["service"]["resume"]
+            r = await client.get("/api/statistiques", headers={"Host": "x.trycloudflare.com"})
+            assert r.status == 403  # privé même derrière un tunnel
+        finally:
             await _fermer(client, sv)
 
     lancer(scenario())

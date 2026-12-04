@@ -212,9 +212,19 @@ async def scenario_demo(c: Canal):
         await asyncio.sleep(0.3)
     await c.client_dit("u9", "C'est tout.")
     await c.appels_outils("r4", [("c3", "terminer_commande", {})])
-    rc = await c.attendre(lambda e: e.get("type") == "response.create" and e.get("response"))
-    await c.reponse_vocale("r5", c.sorties_outils()["c3"]["dire"], metadata=(rc.get("response") or {}).get("metadata"))
-
+    rc = await c.attendre(lambda e: e.get("type") == "response.create")
+    sortie, n = c.sorties_outils()["c3"], 0
+    while sortie.get("pas_encore_fini") and n < 4:  # « À quel nom ? » (et mode / adresse si livraison)
+        await c.reponse_vocale(f"r6{n}", sortie["dire"])
+        await asyncio.sleep(0.3)
+        reponse = {"À quel nom ?": ("Dupont.", {"nom": "Dupont"}),
+                   "À emporter ou en livraison ?": ("À emporter.", {"mode": "emporter"})}.get(
+            sortie["dire"], ("Non merci.", {}))
+        await c.client_dit(f"u1{n}", reponse[0])
+        await c.appels_outils(f"r7{n}", [(f"c4{n}", "terminer_commande", reponse[1])])
+        rc = await c.attendre(lambda e: e.get("type") == "response.create")
+        sortie, n = c.sorties_outils()[f"c4{n}"], n + 1
+    await c.reponse_vocale("r5", sortie["dire"], metadata=(rc.get("response") or {}).get("metadata"))
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()

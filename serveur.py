@@ -82,6 +82,7 @@ def creer_app(cfg: Config, carte: Carte) -> web.Application:
             "voix_disponibles": VOIX_REALTIME,
             "salutation": consigne_salutation(c) if c else None,
             "telephone": {"webhook": bool(cfg.secret_webhook), "transfert": bool(cfg.cible_transfert)},
+            "service": {**vars(cfg.service), "resume": resume_service(cfg)},
             "appels_actifs": g.actifs(), "max_appels": cfg.max_appels, "duree_max_s": cfg.duree_max_s,
         })
 
@@ -155,6 +156,13 @@ def creer_app(cfg: Config, carte: Carte) -> web.Application:
     async def appels(request):
         return web.json_response({"appels": cuisine.appels(20)})
 
+    async def statistiques(request):
+        try:
+            jours = int(request.query.get("jours") or 1)
+        except ValueError:
+            jours = 1
+        return web.json_response(cuisine.statistiques(jours))
+
     async def diagnostic(request):
         return web.json_response(await g.diagnostic())
 
@@ -172,6 +180,7 @@ def creer_app(cfg: Config, carte: Carte) -> web.Application:
     app.router.add_get("/api/tickets", tickets)
     app.router.add_post("/api/tickets/{id}/statut", statut_ticket)
     app.router.add_get("/api/diagnostic", diagnostic)
+    app.router.add_get("/api/statistiques", statistiques)
 
     async def fermeture(app):
         await g.fermer()
@@ -193,6 +202,14 @@ def creer_app_webhook(g: Gestionnaire) -> web.Application:
     return app
 
 
+def resume_service(cfg: Config) -> str:
+    sv = cfg.service
+    morceaux = [("nom demandé" if sv.demander_nom else "nom non demandé"),
+                (f"retrait annoncé dans {sv.delai_retrait_min} min" if sv.delai_retrait_min else "pas d'heure de retrait"),
+                (f"livraison proposée ({sv.delai_livraison_min} min)" if sv.livraison else "pas de livraison")]
+    return ", ".join(morceaux)
+
+
 def bandeau(cfg: Config, carte: Carte, port: int, port_wh: int) -> str:
     r = carte.resume()
     lignes = ["", "=" * 66, " Assistant vocal Symp's — POC", "=" * 66]
@@ -207,6 +224,7 @@ def bandeau(cfg: Config, carte: Carte, port: int, port_wh: int) -> str:
     lignes.append(f" Clé OpenAI : {'configurée' if cfg.cle else 'ABSENTE — renseignez OPENAI_API_KEY dans .env'}")
     lignes.append(f" Modèles : {cfg.modele} (voix {cfg.voix}), transcription {cfg.transcription}")
     lignes.append(f" Téléphone (SIP) : {'webhook actif sur le port ' + str(port_wh) if cfg.secret_webhook else 'désactivé (OPENAI_WEBHOOK_SECRET absent)'}")
+    lignes.append(" Service : " + resume_service(cfg))
     lignes.append("")
     lignes.append(f" >>> Ouvrez http://localhost:{port}  (cuisine : http://localhost:{port}/cuisine)")
     lignes.append("=" * 66)

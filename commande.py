@@ -20,6 +20,8 @@ import asyncio
 import json
 import re
 import time
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 from typing import Callable
 
 import cuisine
@@ -33,6 +35,46 @@ TARIFS_DEFAUT = {
     "texte_entree": 0.60, "texte_entree_cache": 0.06, "texte_sortie": 2.40,
     "transcription_minute": 0.0045,  # gpt-transcribe, par minute d'audio
 }
+
+
+# --------------------------------------------------------------------------- options de service
+@dataclass
+class Service:
+    """Ce que le restaurant veut savoir avant d'envoyer le ticket.
+    Les valeurs par défaut de la classe sont minimales (tests) ; depuis_env() donne celles du restaurant."""
+    demander_nom: bool = False
+    delai_retrait_min: int = 0      # 0 : pas d'heure annoncée
+    livraison: bool = False          # propose « à emporter ou en livraison ? »
+    delai_livraison_min: int = 40
+
+    @classmethod
+    def depuis_env(cls, env) -> "Service":
+        oui = lambda k, d: (env.get(k) or d).strip().lower() not in ("0", "non", "false", "no")  # noqa: E731
+
+        def entier(k, d):
+            try:
+                return max(0, min(240, int(str(env.get(k) or d).strip())))
+            except ValueError:
+                return d
+        return cls(demander_nom=oui("DEMANDER_NOM", "1"), delai_retrait_min=entier("DELAI_RETRAIT_MIN", 15),
+                   livraison=oui("LIVRAISON", "0"), delai_livraison_min=entier("DELAI_LIVRAISON_MIN", 40))
+
+
+def heure_parlee(h: datetime) -> str:
+    """19:45 -> « 19 heures 45 », 20:00 -> « 20 heures », 12:30 -> « midi 30 »."""
+    t = "midi" if h.hour == 12 else "minuit" if h.hour == 0 else f"{h.hour} heure" + ("s" if h.hour > 1 else "")
+    return t + (f" {h.minute}" if h.minute else "")
+
+
+def lire_heure(texte, maintenant: datetime) -> datetime | None:
+    """« 20:30 », « 20h », « 8h30 » -> heure d'aujourd'hui (8h30 le soir -> 20h30 si 8h30 est passé)."""
+    m = re.fullmatch(r"\s*(\d{1,2})\s*(?:[:h]\s*(\d{2})?)?\s*", str(texte or "").lower())
+    if not m or int(m.group(1)) > 23 or int(m.group(2) or 0) > 59:
+        return None
+    h = maintenant.replace(hour=int(m.group(1)), minute=int(m.group(2) or 0), second=0, microsecond=0)
+    if h <= maintenant and h.hour < 12:
+        h += timedelta(hours=12)
+    return h if h > maintenant else None
 
 
 # --------------------------------------------------------------------------- outils exposés au modèle
@@ -69,9 +111,13 @@ OUTILS = [
      "description": "Panier actuel et total provisoire, si le client demande où il en est ou combien ça fait.",
      "parameters": {"type": "object", "properties": {}}},
     {"type": "function", "name": "terminer_commande",
-     "description": "Le client a fini (« c'est tout », « non merci » à « Avec ceci ? »). Retourne la phrase de fin "
-                    "(récapitulatif, total à régler, au revoir) ; la commande part en cuisine quand elle a été entendue.",
-     "parameters": {"type": "object", "properties": {}}},
+     "description": "Le client a fini (« c'est tout », « non merci » à « Avec ceci ? »). Retourne soit une dernière "
+                    "question (nom, heure…), soit la phrase de fin (récapitulatif, total, au revoir) ; la commande part "
+                    "en cuisine quand elle a été entendue. Rappeler avec la réponse du client.",
+     "parameters": {"type": "object", "properties": {
+         "nom": {"type": "string", "description": "nom donné par le client pour la commande"},
+         "heure": {"type": "string", "description": "heure souhaitée par le client, format HH:MM, seulement s'il en donne une"},
+     }}},
     {"type": "function", "name": "hors_sujet",
      "description": "Insulte, provocation, blague, politique ou question sans rapport avec la commande. "
                     "Retourne la phrase courte à dire (au bout de quelques abus, l'appel est raccroché).",
@@ -81,6 +127,19 @@ OUTILS = [
      "description": "Passe la main à l'équipe du restaurant (allergie, question alimentaire incertaine, demande d'un humain).",
      "parameters": {"type": "object", "properties": {"raison": {"type": "string"}}, "required": ["raison"]}},
 ]
+
+
+def outils(service: Service | None = None) -> list[dict]:
+    """Outils de la session ; mode et adresse seulement si le restaurant livre."""
+    if not (service and service.livraison):
+        return OUTILS
+    res = json.loads(json.dumps(OUTILS))
+    for o in res:
+        if o["name"] == "terminer_commande":
+            o["parameters"]["properties"].update({
+                "mode": {"type": "string", "enum": ["emporter", "livraison"]},
+                "adresse": {"type": "string", "description": "adresse de livraison telle que dite (numéro, rue, ville)"}})
+    return res
 
 
 def _ligne_carte(a: dict) -> str:
@@ -159,8 +218,18 @@ def consigne_salutation(catalogue: dict) -> str:
             f"{catalogue['restaurant']}. Qu'est-ce que je vous prépare ? » Rien d'autre, puis écoute.")
 
 
-def instructions(catalogue: dict, canal: str) -> str:
+def instructions(catalogue: dict, canal: str, service: Service | None = None) -> str:
+    service = service or Service()
     resto = catalogue["restaurant"]
+    livre = service.livraison
+    genre = ("des commandes à emporter ou en livraison, payées au retrait ou à la livraison" if livre else
+             "des commandes à emporter payées au retrait")
+    sur_place = ("à emporter ou en livraison" if livre else "à emporter")
+    champs = (["mode", "adresse"] if livre else []) + (["nom"] if service.demander_nom else [])
+    quoi = {"mode": "à emporter ou en livraison", "adresse": "adresse", "nom": "nom"}
+    fin_infos = (f"\n   Il peut d'abord renvoyer une dernière question ({', '.join(quoi[c] for c in champs)}) : dis-la "
+                 f"mot pour mot, puis rappelle terminer_commande avec la réponse ({', '.join(champs)})."
+                 if champs else "")
     rubriques = ", ".join(r.lower() for r in _rubriques(catalogue))
     nom_court = resto[5:] if normaliser(resto).startswith("chez ") else None
     chez = f"\n- Dis « chez {nom_court} », jamais « chez {resto} »." if nom_court else ""
@@ -182,7 +251,7 @@ def instructions(catalogue: dict, canal: str) -> str:
         if canal == "telephone" else
         "Ici c'est un test depuis un navigateur : explique que le passage à l'équipe est disponible "
         "sur la ligne téléphonique du restaurant (appelle quand même transferer_equipe pour le journal).")
-    return f"""Tu es l'assistante IA de {resto}, au comptoir téléphonique, pour des commandes à emporter payées au retrait.
+    return f"""Tu es l'assistante IA de {resto}, au comptoir téléphonique, pour {genre}.
 
 Style
 - Accent standard de France métropolitaine, ton enjoué et naturel de vendeuse de friterie. Phrases très courtes, une question à la fois.
@@ -192,13 +261,13 @@ Style
 - Aucune phrase d'attente (« je note », « laissez-moi vérifier ») : appelle l'outil sans rien dire avant.
 - Bruit ou mots inaudibles : dis seulement « Pardon ? », sans répéter ta question. Une vraie question, même inattendue, mérite une réponse.
 - Insulte, provocation, blague, politique ou sujet sans rapport : n'argumente pas, appelle hors_sujet et dis son dire, rien de plus.
-- Sur place : les commandes par téléphone sont à emporter. Horaires, adresse ou autre question pratique que tu ne connais pas : l'équipe répondra au retrait.{chez}
+- Sur place : les commandes par téléphone sont {sur_place}. Si le client veut une heure précise, passe-la dans heure de terminer_commande. Horaires, adresse ou autre question pratique que tu ne connais pas : l'équipe répondra au retrait.{chez}
 
 Déroulé (le serveur te souffle chaque phrase)
 1. Le client demande un article : ajouter_article, un appel par article, avec ce qu'il a déjà précisé (sauce, parfum, quantité, américain).
 2. Chaque résultat d'outil peut contenir dire : dis-le mot pour mot, et rien d'autre. Ne lis jamais de liste (sauces, boissons, prix) sauf si le client la demande.
 3. Si le client accepte la proposition : fais si_oui. S'il refuse : dis la première phrase de si_non qui n'a pas encore été dite, sans rien ajouter. Un « c'est bon » ou « ça ira » à une proposition veut dire non merci.
-4. À « Avec ceci ? », si le client a fini (« c'est tout », « non merci », « ça ira ») : terminer_commande, puis dis son dire et plus rien.
+4. À « Avec ceci ? », si le client a fini (« c'est tout », « non merci », « ça ira ») : terminer_commande, puis dis son dire et plus rien.{fin_infos}
 5. Si le client corrige ou ajoute pendant la phrase de fin : applique-le, puis rappelle terminer_commande.
 
 Règles
@@ -375,7 +444,8 @@ class MoteurCommande:
 
     def __init__(self, appel_id: str, canal: str, catalogue: dict, *, transfert_possible: bool = False,
                  client: str | None = None, horloge: Callable[[], float] = time.monotonic,
-                 tarifs: dict | None = None, base=None, recap_final: bool = True):
+                 tarifs: dict | None = None, base=None, recap_final: bool = True,
+                 service: Service | None = None, horloge_murale: Callable[[], datetime] = datetime.now):
         self.appel_id = appel_id
         self.canal = canal
         self.catalogue = catalogue
@@ -409,6 +479,11 @@ class MoteurCommande:
         self._deja_servi = False  # « Oui, pas de problème » seulement au premier article
         self._dernier_tour_fini: str | None = None
         self.recap_final = recap_final
+        self.service = service or Service()
+        self.horloge_murale = horloge_murale
+        self.infos = {"nom": None, "mode": None, "adresse": None, "heure": None}  # dites par le client
+        self.info_demandee: str | None = None  # dernière question de fin posée (mode, adresse, nom)
+        self._n_recap = 0
         self.confirme_le: float | None = None
         self.abus = {"insultes": 0, "hors_sujet": 0}
         self.raccrocher_pour_abus = False
@@ -519,7 +594,7 @@ class MoteurCommande:
             if role:
                 r["role"] = role
                 if role.startswith("final") and self.recap and self.recap.get("lu_par") is None \
-                        and role == f"final-{self.recap['version']}":
+                        and role == f"final-{self.recap['cle']}":
                     self.recap["lu_par"] = r["id"]
                     self.recap["debut_lecture"] = maintenant
             elif self._dernier_tour_fini:
@@ -636,7 +711,7 @@ class MoteurCommande:
                 executes = True
                 if nom == "terminer_commande" and res.get("ok") and not res.get("deja_enregistree") \
                         and self.recap and res.get("fin"):
-                    role_suivant = f"final-{self.recap['version']}"
+                    role_suivant = f"final-{self.recap['cle']}"
                 elif nom == "hors_sujet" and res.get("raccrocher"):
                     role_suivant = "abus"
             self.outils_traites[cid] = res
@@ -744,7 +819,7 @@ class MoteurCommande:
                         "Votre panier est encore vide. Qu'est-ce que je vous prépare ?",
                         "consigne": "Si le client demande ce qu'il a pris, lis les lignes du panier, sans les identifiants."}
             if nom == "terminer_commande":
-                return self._terminer()
+                return self._terminer(args)
             if nom == "hors_sujet":
                 return self._hors_sujet(bool(args.get("insulte")))
             if nom == "transferer_equipe":
@@ -916,14 +991,62 @@ class MoteurCommande:
     def _panier_court(self):
         return [f"ligne {l['ligne']} : {l['quantite']} {l['designation']}" for l in self.panier.lignes]
 
-    def _terminer(self) -> dict:
+    def _noter_infos(self, args: dict) -> bool:
+        """Nom, mode, adresse, heure donnés par le client. Retourne True si au moins une info est arrivée."""
+        recu = False
+        nom = str(args.get("nom") or "").strip(" .,;!?")[:40]
+        if nom:
+            self.infos["nom"], recu = nom, True
+        mode = normaliser(str(args.get("mode") or ""))
+        if self.service.livraison and mode:
+            self.infos["mode"], recu = ("livraison" if mode.startswith("livr") else "emporter"), True
+        adr = re.sub(r"\s+", " ", str(args.get("adresse") or "")).strip(" .,;")[:160]
+        if self.service.livraison and adr:
+            self.infos["adresse"], recu = adr, True
+        if args.get("heure"):
+            h = lire_heure(args["heure"], self.horloge_murale())
+            self.infos["heure"], recu = (h.strftime("%H:%M") if h else None), True
+        return recu
+
+    def _heure_prevue(self) -> tuple[datetime | None, str]:
+        """Heure annoncée : celle du client si elle est possible, sinon le délai du restaurant.
+        Retourne (heure, tournure) avec tournure « vers », « pour » ou « au plus tôt vers »."""
+        livraison = self.infos["mode"] == "livraison"
+        delai = self.service.delai_livraison_min if livraison else self.service.delai_retrait_min
+        maintenant = self.horloge_murale()
+        voulue = lire_heure(self.infos["heure"], maintenant) if self.infos["heure"] else None
+        if not delai:
+            return (voulue, "pour") if voulue else (None, "")
+        tot = maintenant + timedelta(minutes=delai)
+        tot = tot.replace(second=0, microsecond=0) + timedelta(minutes=(-tot.minute) % 5)
+        if voulue and voulue >= tot:
+            return voulue, "pour"
+        return tot, ("au plus tôt vers" if voulue else "vers")
+
+    def _question_fin(self) -> dict | None:
+        """Dernière question avant la phrase de fin (une à la fois), ou None si tout est connu."""
+        if self.service.livraison and not self.infos["mode"]:
+            q, quoi = "À emporter ou en livraison ?", "mode"
+        elif self.infos["mode"] == "livraison" and not self.infos["adresse"]:
+            q, quoi = "Quelle est l'adresse de livraison ?", "adresse"
+        elif self.service.demander_nom and not self.infos["nom"]:
+            q, quoi = "À quel nom ?", "nom"
+        else:
+            return None
+        self.info_demandee = quoi
+        return {"ok": True, "pas_encore_fini": True, "dire": q,
+                "consigne": f"Dis seulement cette question. Puis rappelle terminer_commande avec {quoi}=la réponse du client."}
+
+    def _terminer(self, args: dict | None = None) -> dict:
+        args = args or {}
         if self.etat == "confirme" and self.ticket:
             return {"ok": True, "deja_enregistree": True, "dire": "Merci, à bientôt !"}
         if not self.panier.lignes:
             return {"ok": False, "erreur": "Le panier est vide.", "dire": "Vous ne voulez rien commander ?"}
+        infos_recues = self._noter_infos(args)
         tour = next((t for t in reversed(self.tours) if t.get("texte")), None)
         dernier = tour["texte"] if tour else None
-        if demande_changement(dernier) and tour.get("version_panier") == self.panier.version:
+        if not infos_recues and demande_changement(dernier) and tour.get("version_panier") == self.panier.version:
             return {"ok": False, "erreur": "Le client demande un changement ou un ajout : applique-le d'abord.",
                     "reponse_client": dernier}
         # Dernière chance commerciale si la boisson / le dessert n'ont jamais été proposés.
@@ -934,16 +1057,36 @@ class MoteurCommande:
             return {"ok": True, "pas_encore_fini": True, "dire": p["dire"], "si_oui": p["si_oui"],
                     "infos_si_le_client_demande": p["infos"],
                     "si_non": "rappeler terminer_commande"}
+        question = self._question_fin()
+        if question:
+            return question
+        self.info_demandee = None
         total = self.panier.total()
         morceaux = [_ligne_parlee(l) for l in self.panier.lignes]
         corps = morceaux[0] if len(morceaux) == 1 else ", ".join(morceaux[:-1]) + " et " + morceaux[-1]
-        texte = (f"Parfait ! {corps}. " if self.recap_final else "Parfait ! ") + \
-            f"Ça fera {euros_parle(total)} à régler au retrait. À bientôt !"
-        self.recap = {"version": self.panier.version, "total": total, "lu_par": None, "complet": False,
-                      "interrompu": False, "fin": None, "debut_lecture": None, "texte": texte}
+        heure, tournure = self._heure_prevue()
+        livraison = self.infos["mode"] == "livraison"
+        nom = self.infos["nom"]
+        quand = f" {tournure} {heure_parlee(heure)}" if heure else ""
+        if livraison:
+            details = f"Livraison{quand} au {self.infos['adresse']}" + (f", au nom de {nom}" if nom else "") + ". "
+        elif heure:
+            details = f"Ce sera prêt{quand}" + (f", au nom de {nom}" if nom else "") + ". "
+        else:
+            details = f"C'est au nom de {nom}. " if nom else ""
+        texte = (f"Parfait ! {corps}. " if self.recap_final else "Parfait ! ") + details + \
+            f"Ça fera {euros_parle(total)} à régler {'à la livraison' if livraison else 'au retrait'}. À bientôt !"
+        self._n_recap += 1
+        self.recap = {"version": self.panier.version, "cle": f"{self.panier.version}.{self._n_recap}",
+                      "total": total, "lu_par": None, "complet": False,
+                      "interrompu": False, "fin": None, "debut_lecture": None, "texte": texte,
+                      "nom": nom, "mode": "livraison" if livraison else "emporter",
+                      "adresse": self.infos["adresse"] if livraison else None,
+                      "heure_prevue": heure.strftime("%H:%M") if heure else None}
         return {"ok": True, "fin": True, "dire": texte,
                 "consigne": "Dis dire mot pour mot, puis plus rien. La commande part en cuisine une fois "
-                            "cette phrase entendue ; si le client corrige, applique puis rappelle terminer_commande."}
+                            "cette phrase entendue ; si le client corrige (article, nom, adresse, heure), "
+                            "applique puis rappelle terminer_commande."}
 
     def _enregistrer(self, confirmation: str | None = None) -> None:
         """Phrase de fin entendue en entier (ou client qui dit « merci » par-dessus) : ticket cuisine."""
@@ -956,7 +1099,8 @@ class MoteurCommande:
         ticket, _ = cuisine.enregistrer_ticket(
             self.appel_id, self.canal, res["lignes"], res["total"],
             carte={"fichier": src["fichier"], "feuille": src.get("feuille"), "sha256": src.get("sha256")},
-            client=self.client, confirmation=confirmation or f"fin de commande : « {dernier} »", chemin=self.base)
+            client=self.client, confirmation=confirmation or f"fin de commande : « {dernier} »", chemin=self.base,
+            nom=rc.get("nom"), mode=rc.get("mode"), adresse=rc.get("adresse"), heure_prevue=rc.get("heure_prevue"))
         self.ticket = ticket
         self.etat = "confirme"
         self.confirme_le = self.horloge()
@@ -985,6 +1129,24 @@ class MoteurCommande:
             self.etat = "abandonne"  # aucun ticket pour un panier non confirmé
         self.raison_fin = raison
 
+    def etape(self) -> str:
+        """Où l'appel s'est arrêté (tableau de bord : à quel moment les clients abandonnent)."""
+        if self.etat == "confirme":
+            return "commande"
+        if self.raccrocher_pour_abus:
+            return "abus"
+        if self.etat == "transfere" or self.transfert_demande:
+            return "transfert"
+        if not any(j["role"] == "client" for j in self.journal):
+            return "sans_parole"
+        if not self.panier.lignes:
+            return "panier_vide"
+        if self.recap:
+            return "phrase_de_fin"
+        if self.info_demandee:
+            return "infos_client"
+        return "en_commande"
+
     def montant_entendu(self) -> dict:
         """Total entendu d'après la transcription de la réponse vocale finale (ou du dernier récapitulatif)."""
         candidates = []
@@ -1010,6 +1172,8 @@ class MoteurCommande:
             "appel_id": self.appel_id, "canal": self.canal, "etat": self.etat,
             "panier": self.panier.resume(),
             "recap": None if not self.recap else {k: self.recap[k] for k in ("version", "complet", "interrompu", "texte")},
+            "infos_client": dict(self.infos, info_demandee=self.info_demandee,
+                                 heure_prevue=(self.recap or {}).get("heure_prevue")),
             "ticket": self.ticket,
             "journal": self.journal[-60:],
             "entendu": self.montant_entendu(),

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="360 262 985 385" role="img" aria-label="Symp’s">
+  <title>Symp’s</title>
+  <!-- équerre bleue (bas gauche) et équerre rouge (haut droite), comme le logo d'origine -->
+  <path d="M370 412h32v194h205v31H370z" fill="#0d2c84"/>
+  <path d="M585 272h198v128h-31v-97H585z" fill="#c8100f"/>
+  <text x="474" y="564" textLength="858" lengthAdjust="spacingAndGlyphs" fill="#0d2c84"
+        font-family="Inter, 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-weight="600" font-size="276">Symp’s</text>
+</svg>

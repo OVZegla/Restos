@@ -22,6 +22,16 @@ OPENAI_API_KEY=
 # Parfums demandés pour l'article « Canettes » (vide = pas de question) :
 # CANETTES=Coca,Fanta,Sprite,Eau
 
+# --- Service : nom, heure de retrait, livraison ---
+# Demander « À quel nom ? » avant la phrase de fin (1 = oui, 0 = non)
+# DEMANDER_NOM=1
+# Délai annoncé pour le retrait, en minutes (0 = pas d'heure annoncée)
+# DELAI_RETRAIT_MIN=15
+# Proposer la livraison : « À emporter ou en livraison ? », puis l'adresse (0 = à emporter seulement)
+# LIVRAISON=0
+# Délai annoncé pour une livraison, en minutes
+# DELAI_LIVRAISON_MIN=40
+
 # --- Téléphone (Twilio -> OpenAI SIP) : facultatif ---
 # Secret de signature du webhook (platform.openai.com > Settings > Project > Webhooks), commence par whsec_
 # OPENAI_WEBHOOK_SECRET=

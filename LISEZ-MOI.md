@@ -127,7 +127,8 @@ modèle la prononce telle quelle. Résultat : court, naturel, sans répétition,
 | « Non merci. » | « Avec ceci, une boisson ? » (+ « ou un dessert » si des desserts sont vendables) |
 | « Oui, une canette. » | « Très bien. Coca, Fanta, Sprite ou eau ? » |
 | « Coca. » | « Avec ceci ? » |
-| « Non, c'est tout. » | « Parfait ! 1 Toto Burger sauce Ketchup et 1 Canette Coca. Ça fera 9 euros 50 à régler au retrait. À bientôt ! » |
+| « Non, c'est tout. » | « À quel nom ? » |
+| « Dupont. » | « Parfait ! 1 Toto Burger sauce Ketchup et 1 Canette Coca. Ce sera prêt vers 19 heures 50, au nom de Dupont. Ça fera 9 euros 50 à régler au retrait. À bientôt ! » |
 
 Le ticket part en cuisine quand cette dernière phrase a été entendue **jusqu'au bout**. Si le
 client la coupe pour corriger (« attendez, deux canettes »), rien n'est envoyé : l'assistante
@@ -135,6 +136,24 @@ corrige et redit la phrase de fin. S'il la coupe juste pour dire « merci, au re
 commande part quand même. Au téléphone, l'appel est raccroché ensuite.
 
 Calcul : Toto Burger 8,00 € (`Menu POC!D20`) + Canettes 1,50 € (`Menu POC!D54`) = **9,50 €**.
+
+### Nom, heure de retrait et livraison (réglages dans `.env`)
+
+| Réglage | Par défaut | Effet |
+|---|---|---|
+| `DEMANDER_NOM` | `1` | « À quel nom ? » juste avant la phrase de fin ; le nom est sur le ticket |
+| `DELAI_RETRAIT_MIN` | `15` | heure annoncée = maintenant + délai, arrondie aux 5 minutes (`0` : aucune heure) |
+| `LIVRAISON` | `0` | `1` : « À emporter ou en livraison ? », puis « Quelle est l'adresse de livraison ? » |
+| `DELAI_LIVRAISON_MIN` | `40` | heure de livraison annoncée |
+
+- Si le client demande une heure (« pour 20 h 30 »), elle est reprise si la cuisine peut tenir ;
+  sinon l'assistante annonce « au plus tôt vers… ». L'heure vient de l'horloge de l'ordinateur.
+- Livraison : « Livraison vers 20 heures 15 au 12 rue des Lilas, au nom de Durand. Ça fera … à
+  régler à la livraison. » Le numéro de l'appelant est aussi sur le ticket (téléphone).
+- Le client peut corriger son nom ou son adresse pendant la phrase de fin : rien ne part,
+  l'assistante redit la phrase corrigée.
+- Pas encore géré : frais et zone de livraison, horaires d'ouverture.
+- Une base `commandes.db` existante est complétée automatiquement (aucun ticket perdu).
 
 `RECAP_FINAL=0` dans `.env` raccourcit la phrase de fin à « Parfait ! Ça fera 9 euros 50 à
 régler au retrait. À bientôt ! » (déconseillé : le récapitulatif permet au client de repérer une
@@ -411,7 +430,7 @@ Le renvoi de la ligne du restaurant vers ce numéro est facturé par l'opérateu
 | `panier.py` | règles du panier, calcul en centimes |
 | `menu.py` | lecture du classeur (ou de `menu.json`), rapport d'import |
 | `cuisine.py` | tickets et journal d'appels SQLite (`commandes.db`) |
-| `static/` | page de test, vue cuisine |
+| `static/` | page de test, vue cuisine, tableau de bord, logo |
 | `test_poc.py`, `test_menu_excel.py`, `references_excel.json` | tests |
 | `outils/` | faux OpenAI, test navigateur, essai voix réel |
 
@@ -424,6 +443,16 @@ python cuisine.py pret 3              ticket n°3 « prêt »
 python cuisine.py reinitialiser --oui vide tickets et appels (avant une démo)
 python -m pytest -q                   tous les tests
 ```
+
+### Tableau de bord (onglet « Tableau de bord »)
+
+Aujourd'hui, 7 jours ou 30 jours : appels (téléphone / test micro), commandes et taux de
+commande, chiffre d'affaires et panier moyen, coût IA total et par commande, durée moyenne,
+temps de réponse, appels par heure, **où les appels s'arrêtent** (raccroché sans parler, sans
+rien commander, pendant la commande, au nom ou à l'adresse, pendant la phrase de fin, abus,
+passé à l'équipe), articles les plus vendus et derniers appels. Comme la page, il reste privé
+(refusé derrière un tunnel). Les appels passés avant cette version apparaissent en
+« Non renseigné ».
 
 ## 8. Dépannage
 

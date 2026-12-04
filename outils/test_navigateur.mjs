@@ -123,10 +123,20 @@ try {
   ok((await page.textContent("#statut-texte")).includes("ticket n°1"), "statut : " + (await page.textContent("#statut-texte")));
   ok((await page.textContent("#ticket-etat")).includes("Envoyé en cuisine — n°1"), "ticket : " + (await page.textContent("#ticket-etat")));
   ok(/^\d\d:\d\d$/.test(await page.textContent("#chrono")), "chrono : " + (await page.textContent("#chrono")));
+  const client = await page.textContent("#ticket-client");
+  ok(client.includes("Au nom de Dupont") && /pour \d\d h \d\d/.test(client), "nom et heure de retrait sur le ticket : " + client);
   await page.click("[data-onglet=tickets]");
   await page.waitForSelector("#tickets .ticket");
   ok((await page.textContent("#tickets .ticket")).includes("9,00 €"), "onglet Tickets : ticket n°1 affiché");
+  ok((await page.textContent("#tickets .ticket")).includes("Dupont"), "onglet Tickets : nom du client");
   await page.screenshot({ path: path.join(sortie, "onglet_tickets.png"), fullPage: true });
+  await page.click("[data-onglet=bord]");
+  await page.waitForFunction(() => document.querySelectorAll("#bord-kpis .tuile").length === 6);
+  const kpis = await page.textContent("#bord-kpis");
+  ok(kpis.includes("Commandes1") && kpis.includes("9,00 €"), "tableau de bord : " + kpis.replace(/\s+/g, " ").slice(0, 160));
+  ok((await page.textContent("#bord-articles")).includes("Cheese Burger"), "tableau de bord : articles vendus");
+  ok((await page.textContent("#bord-derniers")).includes("n°1"), "tableau de bord : derniers appels");
+  await page.screenshot({ path: path.join(sortie, "tableau_de_bord.png"), fullPage: true });
   await page.click("[data-onglet=appels]");
   ok(!(await page.isDisabled("#btn-micro")), "« Tester au micro » réactivé");
 
@@ -135,8 +145,8 @@ try {
   await cuisine.goto(`http://localhost:${PORT}/cuisine`);
   await cuisine.waitForSelector(".tk");
   const tk = await cuisine.textContent(".tk");
-  ok(tk.includes("n° 1") && tk.includes("Cheese Burger") && tk.includes("2 × Canettes") && tk.includes("9,00 €"), "ticket : " + tk.replace(/\s+/g, " "));
-  await cuisine.click("text=Prêt");
+  ok(tk.includes("Au nom de Dupont") && tk.includes("n° 1") && tk.includes("Cheese Burger") && tk.includes("2 × Canettes") && tk.includes("9,00 €"), "ticket : " + tk.replace(/\s+/g, " "));
+  await cuisine.click(".tk button:has-text('Prêt')");
   await cuisine.waitForSelector(".tk.pret");
   ok(true, "ticket passé à « prêt »");
   await cuisine.screenshot({ path: path.join(sortie, "cuisine.png") });

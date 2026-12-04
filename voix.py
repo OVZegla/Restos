@@ -31,7 +31,7 @@ from urllib.parse import urlsplit
 import aiohttp
 
 import cuisine
-from commande import OUTILS, MoteurCommande, consigne_salutation, instructions
+from commande import MoteurCommande, Service, consigne_salutation, instructions, outils
 
 log = logging.getLogger("symps")
 
@@ -87,6 +87,7 @@ class Config:
     recap_final: bool = True
     base_api: str = "https://api.openai.com"
     tarifs: dict = field(default_factory=dict)
+    service: Service = field(default_factory=Service)
 
     @classmethod
     def depuis_env(cls, env=None) -> "Config":
@@ -112,6 +113,7 @@ class Config:
             recap_final=(env.get("RECAP_FINAL") or "1").strip().lower() not in ("0", "non", "false"),
             base_api=(env.get("OPENAI_BASE_URL") or "https://api.openai.com").rstrip("/"),
             tarifs=tarifs,
+            service=Service.depuis_env(env),
         )
 
     @property
@@ -152,7 +154,7 @@ def config_session(catalogue: dict, canal: str, cfg: Config, voix: str | None = 
     return {
         "type": "realtime",
         "model": cfg.modele,
-        "instructions": instructions(catalogue, canal),
+        "instructions": instructions(catalogue, canal, cfg.service),
         "output_modalities": ["audio"],
         "audio": {
             "input": {
@@ -163,7 +165,7 @@ def config_session(catalogue: dict, canal: str, cfg: Config, voix: str | None = 
             },
             "output": {"voice": voix or cfg.voix},
         },
-        "tools": OUTILS,
+        "tools": outils(cfg.service),
         "tool_choice": "auto",
         # Garde-fou : une réponse ne peut pas dépasser ~50 s de parole (aucune phrase normale n'en approche).
         "max_output_tokens": 1200,
@@ -250,7 +252,8 @@ class Appel:
         self.canal = canal
         self.moteur = MoteurCommande(call_id, canal, catalogue, client=client,
                                      transfert_possible=bool(gestion.cfg.cible_transfert),
-                                     tarifs=gestion.cfg.tarifs, recap_final=gestion.cfg.recap_final)
+                                     tarifs=gestion.cfg.tarifs, recap_final=gestion.cfg.recap_final,
+                                     service=gestion.cfg.service)
         self.statut = "connexion"  # connexion | ecoute | client_parle | reflexion | assistante_parle | termine | erreur
         self.erreur: dict | None = None
         self.ws: aiohttp.ClientWebSocketResponse | None = None
@@ -400,7 +403,7 @@ class Appel:
             statut = "erreur"
         cuisine.maj_appel(self.call_id, fin=time.strftime("%Y-%m-%dT%H:%M:%S"), statut=statut,
                           duree_s=round(time.monotonic() - self.debut, 1), cout_usd=m.cout_usd(),
-                          usage=m.usage, latences_ms=m.latences_ms,
+                          usage=m.usage, latences_ms=m.latences_ms, etape=m.etape(),
                           erreur=(self.erreur or {}).get("erreur") or ("; ".join(m.erreurs[-3:]) or None))
 
 

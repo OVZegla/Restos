@@ -17,7 +17,7 @@ import os
 import sqlite3
 import sys
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 DOSSIER = Path(__file__).resolve().parent
@@ -37,6 +37,10 @@ CREATE TABLE IF NOT EXISTS tickets (
     client TEXT,
     statut TEXT NOT NULL DEFAULT 'à préparer',
     confirmation TEXT,
+    nom TEXT,
+    mode TEXT,
+    adresse TEXT,
+    heure_prevue TEXT,
     UNIQUE(jour, numero)
 );
 CREATE TABLE IF NOT EXISTS appels (
@@ -50,9 +54,25 @@ CREATE TABLE IF NOT EXISTS appels (
     usage TEXT,
     latences_ms TEXT,
     ticket_numero INTEGER,
-    erreur TEXT
+    erreur TEXT,
+    etape TEXT
 );
 """
+# Colonnes ajoutées après la première version : ajoutées à une base existante sans rien perdre.
+COLONNES_AJOUTEES = {"tickets": ("nom", "mode", "adresse", "heure_prevue"), "appels": ("etape",)}
+_migrees: set[str] = set()
+
+
+def _migrer(c: sqlite3.Connection, cle: str):
+    if cle in _migrees:
+        return
+    for table, colonnes in COLONNES_AJOUTEES.items():
+        presentes = {r[1] for r in c.execute(f"PRAGMA table_info({table})")}
+        for col in colonnes:
+            if col not in presentes:
+                c.execute(f"ALTER TABLE {table} ADD COLUMN {col} TEXT")
+    c.commit()
+    _migrees.add(cle)
 
 
 def chemin_base() -> Path:
@@ -60,9 +80,11 @@ def chemin_base() -> Path:
 
 
 def connexion(chemin: Path | None = None) -> sqlite3.Connection:
-    c = sqlite3.connect(str(chemin or chemin_base()), timeout=10)
+    cle = str(chemin or chemin_base())
+    c = sqlite3.connect(cle, timeout=10)
     c.row_factory = sqlite3.Row
     c.executescript(SCHEMA)
+    _migrer(c, cle)
     return c
 
 
@@ -75,7 +97,8 @@ def _ticket_dict(r: sqlite3.Row) -> dict:
 
 def enregistrer_ticket(appel_id: str, canal: str, lignes: list[dict], total: int, carte: dict | None = None,
                        client: str | None = None, confirmation: str | None = None,
-                       chemin: Path | None = None) -> tuple[dict, bool]:
+                       chemin: Path | None = None, nom: str | None = None, mode: str | None = None,
+                       adresse: str | None = None, heure_prevue: str | None = None) -> tuple[dict, bool]:
     """Écrit le ticket. Retourne (ticket, cree). Si l'appel a déjà un ticket, le renvoie (cree=False)."""
     if not lignes:
         raise ValueError("ticket vide")
@@ -91,11 +114,12 @@ def enregistrer_ticket(appel_id: str, canal: str, lignes: list[dict], total: int
             with c:
                 n = c.execute("SELECT COALESCE(MAX(numero),0)+1 FROM tickets WHERE jour=?", (jour,)).fetchone()[0]
                 c.execute(
-                    "INSERT INTO tickets(appel_id,jour,numero,canal,cree_le,lignes,total,carte,client,confirmation)"
-                    " VALUES(?,?,?,?,?,?,?,?,?,?)",
+                    "INSERT INTO tickets(appel_id,jour,numero,canal,cree_le,lignes,total,carte,client,confirmation,"
+                    "nom,mode,adresse,heure_prevue) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (appel_id, jour, n, canal, datetime.now().isoformat(timespec="seconds"),
                      json.dumps(lignes, ensure_ascii=False), total,
-                     json.dumps(carte, ensure_ascii=False) if carte else None, client, confirmation))
+                     json.dumps(carte, ensure_ascii=False) if carte else None, client, confirmation,
+                     nom, mode, adresse, heure_prevue))
                 c.execute("UPDATE appels SET ticket_numero=? WHERE appel_id=?", (n, appel_id))
             r = c.execute("SELECT * FROM tickets WHERE appel_id=?", (appel_id,)).fetchone()
             return _ticket_dict(r), True
@@ -151,7 +175,7 @@ def debut_appel(appel_id: str, canal: str, chemin: Path | None = None):
 def maj_appel(appel_id: str, chemin: Path | None = None, **champs):
     if not champs:
         return
-    autorises = {"fin", "statut", "duree_s", "cout_usd", "usage", "latences_ms", "erreur"}
+    autorises = {"fin", "statut", "duree_s", "cout_usd", "usage", "latences_ms", "erreur", "etape"}
     champs = {k: (json.dumps(v, ensure_ascii=False) if isinstance(v, (dict, list)) else v)
               for k, v in champs.items() if k in autorises}
     with _verrou:
@@ -176,6 +200,99 @@ def appels(limite: int = 20, chemin: Path | None = None) -> list[dict]:
         return out
     finally:
         c.close()
+
+
+ETAPES = {
+    "commande": "Commande envoyée en cuisine",
+    "sans_parole": "Raccroché sans parler",
+    "panier_vide": "Raccroché sans rien commander",
+    "en_commande": "Abandon pendant la commande",
+    "infos_client": "Abandon au nom / à l'adresse",
+    "phrase_de_fin": "Raccroché pendant la phrase de fin",
+    "abus": "Raccroché (insultes, hors sujet)",
+    "transfert": "Passé à l'équipe",
+    "erreur": "Erreur technique",
+    "inconnue": "Non renseigné (ancien appel)",
+}
+
+
+def _etape(a: dict) -> str:
+    if a.get("ticket_numero"):
+        return "commande"
+    if a.get("statut") == "erreur":
+        return "erreur"
+    if a.get("etape"):
+        return a["etape"]
+    return {"commande confirmée": "commande", "transféré à l'équipe": "transfert"}.get(a.get("statut"), "inconnue")
+
+
+def statistiques(jours: int = 1, chemin: Path | None = None, maintenant: datetime | None = None) -> dict:
+    """Tableau de bord : appels, commandes, abandons, coûts et ventes sur les `jours` derniers jours."""
+    maintenant = maintenant or datetime.now()
+    jours = max(1, min(366, int(jours)))
+    debut = (maintenant - timedelta(days=jours - 1)).strftime("%Y-%m-%d")
+    c = connexion(chemin)
+    try:
+        ap = [dict(r) for r in c.execute("SELECT * FROM appels WHERE debut >= ? ORDER BY debut", (debut,))]
+        tk = [_ticket_dict(r) for r in c.execute("SELECT * FROM tickets WHERE jour >= ? ORDER BY id", (debut,))]
+    finally:
+        c.close()
+    en_cours = [a for a in ap if a["statut"] == "en cours" and not a.get("fin")]
+    finis = [a for a in ap if a not in en_cours]
+    for a in finis:
+        a["etape"] = _etape(a)
+    commandes = [a for a in finis if a["etape"] == "commande"]
+    ca = sum(t["total"] for t in tk)
+    cout = sum(a["cout_usd"] or 0 for a in ap)
+    duree = [a["duree_s"] for a in finis if a.get("duree_s")]
+    duree_cmd = [a["duree_s"] for a in commandes if a.get("duree_s")]
+    lat = sorted(x for a in ap if a.get("latences_ms") for x in json.loads(a["latences_ms"]))
+    etapes: dict[str, int] = {}
+    for a in finis:
+        etapes[a["etape"]] = etapes.get(a["etape"], 0) + 1
+    articles: dict[str, dict] = {}
+    for t in tk:
+        for l in t["lignes"]:
+            nom = l.get("nom") or l.get("designation") or "?"
+            x = articles.setdefault(nom, {"nom": nom, "quantite": 0, "ventes": 0})
+            x["quantite"] += l.get("quantite") or 0
+            x["ventes"] += l.get("sous_total") or 0
+    heures = [{"heure": h, "appels": 0, "commandes": 0} for h in range(24)]
+    for a in ap:
+        try:
+            h = int(a["debut"][11:13])
+        except (TypeError, ValueError):
+            continue
+        heures[h]["appels"] += 1
+        heures[h]["commandes"] += a in commandes
+    tickets_par_appel = {t["appel_id"]: t for t in tk}
+    derniers = []
+    for a in reversed(ap[-15:]):
+        t = tickets_par_appel.get(a["appel_id"])
+        derniers.append({"debut": a["debut"], "canal": a["canal"], "duree_s": a.get("duree_s"),
+                         "cout_usd": a.get("cout_usd"), "etape": a.get("etape") or "en_cours",
+                         "etape_libelle": ETAPES.get(a.get("etape"), "En cours"),
+                         "ticket": t["numero"] if t else None, "total": t["total"] if t else None,
+                         "nom": t.get("nom") if t else None, "mode": t.get("mode") if t else None})
+    moyenne = lambda xs: round(sum(xs) / len(xs), 1) if xs else None  # noqa: E731
+    return {
+        "periode": {"jours": jours, "depuis": debut, "jusqu_a": maintenant.strftime("%Y-%m-%d")},
+        "appels": len(ap), "en_cours": len(en_cours), "termines": len(finis),
+        "commandes": len(commandes), "tickets": len(tk),
+        "taux_commande": round(len(commandes) / len(finis), 3) if finis else None,
+        "chiffre_affaires": ca, "panier_moyen": round(ca / len(tk)) if tk else None,
+        "duree_moyenne_s": moyenne(duree), "duree_moyenne_commande_s": moyenne(duree_cmd),
+        "cout_total_usd": round(cout, 4), "cout_par_appel_usd": round(cout / len(ap), 4) if ap else None,
+        "cout_par_commande_usd": round(cout / len(commandes), 4) if commandes else None,
+        "latence_mediane_ms": lat[len(lat) // 2] if lat else None,
+        "canaux": {k: sum(a["canal"] == k for a in ap) for k in ("telephone", "navigateur")},
+        "modes": {k: sum((t.get("mode") or "emporter") == k for t in tk) for k in ("emporter", "livraison")},
+        "etapes": sorted(({"etape": k, "libelle": ETAPES.get(k, k), "nombre": n} for k, n in etapes.items()),
+                         key=lambda e: -e["nombre"]),
+        "articles": sorted(articles.values(), key=lambda x: (-x["quantite"], -x["ventes"]))[:10],
+        "heures": heures,
+        "derniers": derniers,
+    }
 
 
 def reinitialiser(chemin: Path | None = None):

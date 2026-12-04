@@ -18,7 +18,8 @@ h3 { font-size: .74rem; margin: 0 0 4px; color: var(--doux); text-transform: upp
 /* ---------- barre du haut */
 .barre { background: var(--blanc); border-bottom: 1px solid var(--trait); position: sticky; top: 0; z-index: 5; }
 .barre-int { max-width: 1240px; margin: 0 auto; padding: 0 24px; display: flex; align-items: center; gap: 40px; height: 68px; }
-.logo-symps { font-size: 1.85rem; font-weight: 850; letter-spacing: -.045em; color: var(--encre); text-decoration: none; }
+.logo-symps { display: flex; align-items: center; text-decoration: none; }
+.logo-symps img { height: 40px; width: auto; display: block; }
 .onglets { display: flex; gap: 8px; height: 100%; }
 .onglet { font: inherit; font-size: 1.12rem; font-weight: 550; background: none; border: 0; padding: 0 14px; cursor: pointer;
   color: var(--encre); border-bottom: 4px solid transparent; border-top: 4px solid transparent; height: 100%; }
@@ -190,3 +191,45 @@ button.discret:hover { background: #e9e9e5; }
 .ticket .meta { color: var(--doux); font-size: .8rem; margin: 2px 0 10px; padding-bottom: 10px; border-bottom: 2px dotted #c9c9c4; }
 .ticket .lignes div { padding: 2px 0; }
 a.onglet, span.onglet { display: flex; align-items: center; text-decoration: none; }
+
+/* ---------------------------------------------------------------- client sur le ticket */
+.ticket-client { margin: 14px 0 0; padding: 12px 0 0; border-top: 2px dotted #c9c9c4; font-family: var(--mono); font-size: .95rem; line-height: 1.5; }
+.ticket-client b { font-family: "Inter", system-ui, sans-serif; font-size: 1.15rem; }
+.ticket .client { margin: 0 0 8px; font-weight: 700; }
+.badge { display: inline-block; font-family: "Inter", system-ui, sans-serif; font-size: .72rem; font-weight: 800; letter-spacing: .04em;
+  text-transform: uppercase; padding: 2px 8px; border-radius: 99px; background: var(--fond); color: var(--encre); }
+.badge.livraison { background: var(--encre); color: #fff; }
+
+/* ---------------------------------------------------------------- tableau de bord */
+.periodes { display: flex; gap: 6px; background: var(--blanc); padding: 4px; border-radius: 12px; box-shadow: var(--ombre); }
+.periode { font: inherit; font-weight: 650; border: 0; background: none; padding: 8px 14px; border-radius: 9px; cursor: pointer; color: var(--doux); }
+.periode.actif { background: var(--bleu); color: #fff; }
+.bord-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 14px; margin-bottom: 22px; }
+.tuile { background: var(--blanc); border-radius: 14px; padding: 16px 18px; box-shadow: var(--ombre); min-width: 0; }
+.tuile h3 { margin: 0; font-size: .8rem; font-weight: 650; color: var(--doux); text-transform: uppercase; letter-spacing: .04em; }
+.tuile .valeur { font-size: 2rem; font-weight: 850; letter-spacing: -.03em; font-variant-numeric: tabular-nums; margin: 4px 0 2px; }
+.tuile .sous { font-size: .85rem; color: var(--doux); }
+.legende { display: flex; gap: 16px; font-size: .85rem; color: var(--doux); margin: 4px 0 10px; }
+.legende span { display: flex; align-items: center; gap: 6px; }
+.pastille { display: inline-block; width: 10px; height: 10px; border-radius: 3px; }
+.pastille.commandes, .histo .commandes { background: var(--bleu); }
+.pastille.autres, .histo .autres { background: #8fa3fa; }
+.histo { display: flex; align-items: flex-end; gap: 4px; height: 190px; padding-top: 18px; border-bottom: 1px solid var(--trait); }
+.histo .col { flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: stretch;
+  position: relative; gap: 2px; cursor: default; }
+.histo .col:hover .seg { filter: brightness(.9); }
+.histo .seg { width: 100%; }
+.histo .seg:first-child { border-radius: 4px 4px 0 0; }
+.histo .seg.commandes:last-child { border-radius: 4px 4px 0 0; }
+.histo .nb { position: absolute; left: 0; right: 0; text-align: center; font-size: .75rem; font-weight: 700; color: var(--encre);
+  font-variant-numeric: tabular-nums; }
+.histo-axe { display: flex; gap: 4px; font-size: .72rem; color: var(--doux); margin-top: 4px; }
+.histo-axe span { flex: 1; text-align: center; min-width: 0; }
+.barres .barre-ligne { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 6px 0; font-size: .92rem; }
+.barres .piste { height: 10px; background: var(--fond); border-radius: 0 4px 4px 0; }
+.barres .rempli { height: 100%; background: var(--bleu); border-radius: 0 4px 4px 0; min-width: 2px; }
+.barres .chiffre { font-variant-numeric: tabular-nums; font-weight: 700; text-align: right; white-space: nowrap; }
+.barres .vide, .tableau-bord .vide { color: var(--doux); }
+.tableau-bord { width: 100%; border-collapse: collapse; font-size: .9rem; }
+.tableau-bord th { text-align: left; font-size: .75rem; color: var(--doux); text-transform: uppercase; letter-spacing: .04em; padding: 6px 4px; border-bottom: 1px solid var(--trait); }
+.tableau-bord td { padding: 7px 4px; border-bottom: 1px solid var(--trait); font-variant-numeric: tabular-nums; }

@@ -4,17 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Symp's — prise de commande</title>
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='24' fill='%231238f5'/><text x='50' y='72' font-size='62' text-anchor='middle' fill='white' font-family='Arial' font-weight='900'>S</text></svg>">
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
 <nav class="barre">
   <div class="barre-int">
-    <a class="logo-symps" href="/">Symp’s</a>
+    <a class="logo-symps" href="/"><img src="/static/logo-symps.svg" alt="Symp’s" width="122" height="48"></a>
     <div class="onglets" role="tablist">
       <button class="onglet actif" data-onglet="appels" role="tab">Appels</button>
       <button class="onglet" data-onglet="carte" role="tab">Carte</button>
       <button class="onglet" data-onglet="tickets" role="tab">Tickets <span id="nb-tickets" class="compteur" hidden></span></button>
+      <button class="onglet" data-onglet="bord" role="tab">Tableau de bord</button>
     </div>
     <div class="resto">
       <svg class="icone-resto" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9l1.5-5h15L21 9M3 9h18M3 9c0 1.4 1 2.5 2.25 2.5S7.5 10.4 7.5 9c0 1.4 1 2.5 2.25 2.5S12 10.4 12 9c0 1.4 1 2.5 2.25 2.5S16.5 10.4 16.5 9c0 1.4 1 2.5 2.25 2.5S21 10.4 21 9M5 11.5V20h14v-8.5M10 20v-5h4v5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
@@ -75,6 +76,7 @@
         <div id="ticket-etat" class="ticket-etat">En attente d'un appel</div>
         <table id="panier"><thead><tr><th>Qté</th><th>Article</th><th>Sous-total</th></tr></thead><tbody></tbody>
           <tfoot><tr><td colspan="2">Total</td><td id="panier-total" class="montant">0,00 €</td></tr></tfoot></table>
+        <div id="ticket-client" class="ticket-client" hidden></div>
         <a id="btn-tickets" class="lien-cuisine" href="/cuisine" target="_blank" rel="noopener">Voir les tickets →</a>
       </section>
       <p id="appel-infos" class="infos-appel"></p>
@@ -131,6 +133,40 @@
         </div>
         <p id="diag" class="petit"></p>
         <details><summary class="petit">Articles « à vérifier » (non vendus)</summary><ul id="a-verifier" class="petit"></ul></details>
+      </section>
+    </aside>
+  </div>
+</section>
+
+<!-- ======================================================== TABLEAU DE BORD -->
+<section class="panneau" id="onglet-bord" hidden>
+  <div class="titre-page"><h1>Tableau de bord</h1>
+    <div class="periodes" role="group" aria-label="Période">
+      <button class="periode actif" data-jours="1">Aujourd'hui</button>
+      <button class="periode" data-jours="7">7 jours</button>
+      <button class="periode" data-jours="30">30 jours</button>
+    </div></div>
+  <div id="bord-kpis" class="bord-kpis"></div>
+  <div class="disposition">
+    <div class="colonne">
+      <section class="carte-blanche">
+        <h2><span>Appels par heure</span></h2>
+        <div class="legende"><span><i class="pastille commandes"></i>Commande envoyée</span><span><i class="pastille autres"></i>Autres appels</span></div>
+        <div id="bord-heures" class="histo"></div>
+      </section>
+      <section class="carte-blanche">
+        <h2><span>Derniers appels</span></h2>
+        <table id="bord-derniers" class="tableau-bord"><thead><tr><th>Heure</th><th>Canal</th><th>Durée</th><th>Issue</th><th>Ticket</th><th>Coût IA</th></tr></thead><tbody></tbody></table>
+      </section>
+    </div>
+    <aside class="colonne">
+      <section class="carte-blanche">
+        <h2><span>Où les appels s'arrêtent</span></h2>
+        <div id="bord-etapes" class="barres"></div>
+      </section>
+      <section class="carte-blanche">
+        <h2><span>Articles les plus vendus</span></h2>
+        <div id="bord-articles" class="barres"></div>
       </section>
     </aside>
   </div>
